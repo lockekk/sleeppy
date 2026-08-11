@@ -218,16 +218,20 @@ show_state() {
     fi
     echo ""
 
+    # "(unset)" means the app is using its registered default, not that the
+    # setting is missing — protectRemoteSessions in particular defaults to on.
     echo "Preferences (normal build):"
-    echo "  sleepMethod:         $(read_default "$BUNDLE_ID" sleepMethod)"
-    echo "  autoSleepAfterWake:  $(read_default "$BUNDLE_ID" autoSleepAfterWake)"
-    echo "  wakeCooldownSeconds: $(read_default "$BUNDLE_ID" wakeCooldownSeconds)"
+    echo "  sleepMethod:           $(read_default "$BUNDLE_ID" sleepMethod)"
+    echo "  autoSleepAfterWake:    $(read_default "$BUNDLE_ID" autoSleepAfterWake)"
+    echo "  wakeCooldownSeconds:   $(read_default "$BUNDLE_ID" wakeCooldownSeconds)"
+    echo "  protectRemoteSessions: $(read_default "$BUNDLE_ID" protectRemoteSessions)"
 
     if [ -f "${CONTAINER_DOMAIN}.plist" ]; then
         echo ""
         echo "Preferences (sandboxed build's container — separate on purpose):"
-        echo "  sleepMethod:         $(read_default "$CONTAINER_DOMAIN" sleepMethod)"
-        echo "  autoSleepAfterWake:  $(read_default "$CONTAINER_DOMAIN" autoSleepAfterWake)"
+        echo "  sleepMethod:           $(read_default "$CONTAINER_DOMAIN" sleepMethod)"
+        echo "  autoSleepAfterWake:    $(read_default "$CONTAINER_DOMAIN" autoSleepAfterWake)"
+        echo "  protectRemoteSessions: $(read_default "$CONTAINER_DOMAIN" protectRemoteSessions)"
     fi
     echo ""
 
