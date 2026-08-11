@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+- Sleep now goes through `IOPMSleepSystem` rather than a `pmset` subprocess.
+  The old comment claiming that call needs root was simply wrong — its header
+  asks for "root **or** the console user" — and `pmset` is made of the same two
+  IOKit calls, so Sleepy was spawning a process to do what it could do itself.
+  `pmset` and the Apple event route stay on as fallbacks that a normal launch
+  never reaches, and `sleepMethod iokit` forces the new one on its own.
+- **The Mac App Store is open, with nothing given up.** The App Sandbox grants
+  every app the `RootDomainUserClient` that `IOPMSleepSystem` needs, so a
+  sandboxed build sleeps the Mac with no entitlement beyond the sandbox itself
+  and no consent prompt. `Resources/SleepyMAS.entitlements` is down from three
+  keys to one: the Apple events entitlement and the temporary exception that
+  would have had to be justified at review are gone. Evidence and the remaining
+  non-technical blockers are in `docs/APP_STORE.md`.
+- A Wake on LAN magic packet is now classified as a network wake instead of an
+  unknown one. On an Apple Silicon Mac it arrives as `Enet.MagicPacket` with no
+  wake type at all, which fell through to `.unknown` and so was *watched* — a
+  Mac woken remotely to be worked on could be put back to sleep two minutes
+  later, before anybody had logged in for the remote-login check to see.
+- Inside the sandbox the `utmpx` login database reads as empty, so a store build
+  falls back to the power assertion for remote-login detection and cannot name
+  the host it is protecting. The protection itself is unaffected.
+
 - **Keep remote logins connected** (on by default). Somebody working over SSH
   touches no keyboard this Mac can see, so until now they looked exactly like
   an abandoned machine. Sleepy now checks for open remote logins and treats the

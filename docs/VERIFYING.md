@@ -2,10 +2,15 @@
 
 All of this was written on a Linux box, where a macOS-only SwiftPM package
 cannot compile. It has since been built on a Mac, and section 0 passes — but
-**nothing below section 0 has been observed on real hardware**: not the menu
-bar, not a sleep, not a wake, not the sandbox. That is what this list is for,
-in the order that stops you wasting time: the compiler first, then behaviour,
-then the sandbox question that decides how the app can be distributed.
+**almost nothing below section 0 has been observed on real hardware**: not the
+menu bar, not a sleep, not a wake. That is what this list is for, in the order
+that stops you wasting time: the compiler first, then behaviour, then the
+sandbox.
+
+The exception is the sandbox reachability question, which has since been
+measured directly and written up in [APP_STORE.md](APP_STORE.md). Sections 4 and
+5 are what is left of it: one click that a read-only probe was not allowed to
+perform.
 
 Work top to bottom. Each section says what to run, what should happen, and what
 it means when it doesn't.
@@ -18,7 +23,7 @@ it means when it doesn't.
 make test
 ```
 
-**Expect:** 117 tests, all passing. This much is confirmed — it compiles and the
+**Expect:** 124 tests, all passing. This much is confirmed — it compiles and the
 suite is green on an Apple Silicon Mac, so the IOKit bridging in
 `WakeReason.swift` and the `NSGridView` row indices in
 `PreferencesWindowController.swift` are past the compiler at least.
@@ -131,6 +136,23 @@ classifier in `WakeReason.swift` is matched to the wordings I know, and yours is
 the one that matters. `Wake Type: HID Activity` and `Wake Reason: EC.LidOpen`
 are the two shapes it most wants to see.
 
+One wording from this Mac is already in hand, read off `IOPMrootDomain` during
+the sandbox probe:
+
+```
+Wake Type:   ""
+Wake Reason: "smc.sysState.Wake(0x70070000) enet SMC.OutboxNotEmpty
+              nub-spmi-a0.0x0B Enet.MagicPacket"
+```
+
+A Wake on LAN magic packet, with no wake type at all to go with it. Until `enet`
+was added to the network reasons this classified as `.unknown` and was therefore
+*watched* — so a Mac woken remotely in order to be worked on was a candidate for
+being put straight back to sleep two minutes later. That is now a test
+(`testEthernetMagicPacketWakeIsNetworkNotUnknown`), but the live behaviour is
+still worth confirming: wake this Mac with a magic packet, leave it alone, and
+**expect no countdown, ever**.
+
 Anything it can't classify is treated as possibly accidental and gets watched,
 so an unfamiliar string means "watches too much", never "silently does nothing".
 
@@ -180,16 +202,32 @@ normal, since nobody is out there any more.
 
 ---
 
-## 4. The two sleep routes
+## 4. The three sleep routes
 
-This is the part that decides whether the App Store is open to you. The default
-route is `pmset`; the fallback is an Apple event to System Events.
+This used to be the part that decided whether the App Store was open. It no
+longer decides anything — [APP_STORE.md](APP_STORE.md) answers that, and the
+answer is yes with nothing given up. What is left here is confirming that each
+route really sleeps a real Mac, which is the one thing that document argues from
+evidence rather than having watched.
+
+`auto` tries `IOPMSleepSystem`, then `pmset`, then an Apple event to System
+Events. Only the first should ever run.
 
 ### 4a. Each route works on a normal build
 
 ```bash
-defaults write com.sleepy.app sleepMethod pmset
+defaults write com.sleepy.app sleepMethod iokit
 # quit Sleepy, relaunch it, click the moon
+```
+
+**Expect:** sleeps, no prompt of any kind. **This is the one that matters** — it
+is what ships, in both the direct build and any store build, and it is the route
+that has never been watched working. If it fails, `auto` would have silently
+fallen through to `pmset` and you would never have known.
+
+```bash
+defaults write com.sleepy.app sleepMethod pmset
+# quit, relaunch, click the moon
 ```
 
 **Expect:** sleeps as always, no prompt of any kind.
@@ -237,13 +275,22 @@ defaults write ~/Library/Containers/com.sleepy.app/Data/Library/Preferences/com.
     sleepMethod pmset
 ```
 
-Run it three ways and record what happens:
+Everything except the sleep itself has already been measured, sandboxed against
+unsandboxed, and written up in [APP_STORE.md](APP_STORE.md): the power
+management connection opens, `CGEventSource` works, the wake reason reads, and
+`utmpx` comes back empty while the power-assertion fallback still finds a remote
+login. What is left for a human is one click:
 
 | `sleepMethod` | What it tells you |
 |---|---|
-| `pmset` | **The key experiment.** If this sleeps the Mac, the sandbox does not block `pmset` and the store is open with no compromise at all. My expectation is that it fails — prove me wrong or right |
-| `applescript` | Whether the Apple event route works inside the sandbox. Expect the consent prompt, then sleep |
-| `auto` | What a shipped build would do: try `pmset`, fall through on failure. Expect the prompt and a sleep, with no error alert in between |
+| `iokit` | **The key experiment.** The sandboxed build should sleep with no prompt at all. The connection is proven to open; this is the sleep command itself, which no probe is allowed to send |
+| `auto` | What a store build would do. Expect the same thing, since it stops at the first rung — a consent prompt here means `iokit` failed and fell all the way through, and that is a finding |
+
+Also confirm, in the sandboxed build, that the **remote-login alert** still
+appears with an SSH session open — but note it **cannot name the host**, because
+`utmpx` is out of reach and the fallback only knows that somebody is there.
+Check the wording reads sensibly with nothing to name; §3f above expects an
+address, and a store build will never have one.
 
 ---
 
@@ -251,20 +298,30 @@ Run it three ways and record what happens:
 
 | Outcome | What it means |
 |---|---|
-| `pmset` works sandboxed | Store is open, no permission prompt, nothing to give up. Unlikely — but it's a ten-minute test |
-| Only `applescript` works sandboxed | Store is reachable at the cost of a consent prompt users can revoke. `auto` already handles it; the code is done, the decision is taste |
-| Neither works sandboxed | Store is closed. Ship on GitHub, keep `pmset`, and the Apple event code costs you nothing since `auto` never reaches it |
+| `iokit` works sandboxed | The expected result, and the one the evidence points to. Store is open: no prompt, no exception entitlement, nothing given up |
+| `iokit` fails, `pmset` works sandboxed | Store still open — `pmset` proved reachable inside the sandbox too — but shelling out is the weaker story at review. Worth understanding why the direct call failed before shipping either |
+| Only `applescript` works sandboxed | Both IOKit reads contradicted; re-read `application.sb` before believing it. Store reachable at the cost of a revocable consent prompt and a temporary exception put back |
+| Nothing works sandboxed | Store is closed. Ship on GitHub and keep the chain as it is |
 
-Whichever it is, the direct build is unaffected: `auto` uses `pmset`, never sends
-an Apple event, and never asks the user for anything.
+Whichever it is, the direct build is unaffected: `auto` sleeps through
+`IOPMSleepSystem`, never sends an Apple event, and never asks the user for
+anything.
 
 ---
 
 ## Known gaps
 
-- **Only section 0 has actually been run.** The package compiles and the suite
-  passes on a Mac; everything from section 1 down — every behaviour, every
+- **Only section 0 and the reachability half of section 4 have actually been
+  run.** The package compiles and the suite passes on a Mac, and every system
+  reading the app depends on has been measured on both sides of the sandbox
+  ([APP_STORE.md](APP_STORE.md)). Everything else — every behaviour, every
   prompt, every sleep — is hand-verified only.
+- **No sleep has ever been observed**, by any of the three routes. The one that
+  ships, `IOPMSleepSystem`, is the newest and least watched of them; what is
+  proven is that its connection opens, sandboxed and not.
+- Remote-login detection loses `utmpx` inside the sandbox and falls back to the
+  power assertion, which cannot name a host. The alert's wording has not been
+  seen in that state.
 - The wake-reason strings are matched to wordings I know rather than to your
   hardware — step 3d closes that.
 - Remote-login detection is confirmed against a live SSH session; the alert it

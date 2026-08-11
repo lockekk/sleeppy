@@ -42,6 +42,10 @@ What to do instead:
   test that depends on machine state is a flaky test.
 - The behaviour that genuinely needs a Mac and a human is written down in
   `docs/VERIFYING.md`. Add to that document rather than improvising a check.
+- To find out whether a system reading survives the App Sandbox, sign a throwaway
+  bundle with `Resources/SleepyMAS.entitlements` and have it *read* and print.
+  Never have a probe call `IOPMSleepSystem` or run `pmset sleepnow`.
+  `docs/APP_STORE.md` records what that method has already established.
 
 Read-only inspection is always fine: `pmset -g`, `pmset -g assertions`, `who`,
 `ioreg`, `codesign -d`. Note that `pmset -g` is harmless and `pmset sleepnow`
@@ -67,6 +71,11 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
 
 - Screen sharing is invisible to both the remote-login check and the input
   monitor, so a screen-sharing session can still be slept on.
+- No sleep has been observed on real hardware by any route, including the one
+  that ships. What is proven is that its connection opens on both sides of the
+  sandbox.
+- `utmpx` reads as empty inside the sandbox, so a Mac App Store build detects
+  remote logins through the power assertion alone and cannot name the host.
 - The wake-reason and remote-login strings macOS exposes are undocumented and
   vary by hardware and OS version. They are matched loosely on purpose, and
   anything unrecognised errs toward *not* sleeping.

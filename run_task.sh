@@ -4,7 +4,7 @@
 #
 #     ./run_task.sh              # interactive menu
 #     ./run_task.sh test         # or by number: ./run_task.sh 1
-#     ./run_task.sh sandbox      # the build that answers the App Store question
+#     ./run_task.sh sandbox      # the store build — see docs/APP_STORE.md
 #
 # Build options, as environment variables:
 #
@@ -148,15 +148,17 @@ read_default() {
 
 choose_sleep_method() {
     echo "Which route should Sleepy use to sleep the Mac?"
-    echo "  1) auto        pmset, falling back to Apple events (the default)"
-    echo "  2) pmset       pmset only — fails in a sandboxed build, which is the test"
-    echo "  3) applescript Apple events only — consent prompt, even outside the sandbox"
+    echo "  1) auto        IOKit, then pmset, then Apple events (the default)"
+    echo "  2) iokit       IOPMSleepSystem only — what ships, sandboxed or not"
+    echo "  3) pmset       pmset only — the subprocess route on its own"
+    echo "  4) applescript Apple events only — consent prompt, even outside the sandbox"
     local choice method
-    read -p "Select (1-3, or Enter to cancel): " choice
+    read -p "Select (1-4, or Enter to cancel): " choice
     case "$choice" in
         1) method="auto" ;;
-        2) method="pmset" ;;
-        3) method="applescript" ;;
+        2) method="iokit" ;;
+        3) method="pmset" ;;
+        4) method="applescript" ;;
         *) echo "Cancelled."; return 0 ;;
     esac
 
@@ -291,9 +293,10 @@ process_input() {
             echo "This build reads its preferences from its own container, not"
             echo "from '$BUNDLE_ID'. Its history starts empty; that is expected."
             echo "Set its sleep route with task 5, then click the moon:"
-            echo "  pmset       -> if it sleeps, the sandbox does not block pmset"
-            echo "  applescript -> expect a consent prompt, then sleep"
-            echo "  auto        -> what a shipped build would do"
+            echo "  iokit       -> the one that matters; expect a sleep, no prompt"
+            echo "  auto        -> what a store build would do; a consent prompt"
+            echo "                 here means iokit failed and fell through"
+            echo "See docs/APP_STORE.md for what has already been measured."
             echo ""
             local launch
             read -p "Launch it now? [y/N] " launch
@@ -380,7 +383,7 @@ while true; do
     echo "  3)  Build only (universal)"
     echo "  3f) Build only (host arch only, faster)"
     echo "  4)  Sandboxed build (App Store conditions)"
-    echo "  5)  Sleep route (auto / pmset / applescript)"
+    echo "  5)  Sleep route (auto / iokit / pmset / applescript)"
     echo "  6)  Probe wake reason (run right after a wake)"
     echo "  7)  State (bundle, entitlements, preferences)"
     echo "  8)  DMG (signed + notarized)"

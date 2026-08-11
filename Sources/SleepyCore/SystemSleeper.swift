@@ -1,4 +1,6 @@
 import Foundation
+import IOKit
+import IOKit.pwr_mgt
 
 public protocol SystemSleeping {
     /// Requests system sleep. `completion` reports whether the request was
@@ -9,6 +11,7 @@ public protocol SystemSleeping {
 public enum SleepError: LocalizedError {
     case commandFailed(status: Int32, message: String)
     case appleEventFailed(code: Int, message: String)
+    case powerManagementFailed(code: IOReturn)
 
     /// The user said no to the consent prompt, or turned Sleepy off in Privacy
     /// & Security afterwards. Worth its own wording: the generic AppleScript
@@ -32,16 +35,67 @@ public enum SleepError: LocalizedError {
             return detail.isEmpty
                 ? "System Events refused the sleep request (error \(code))."
                 : "System Events refused the sleep request: \(detail)"
+
+        case let .powerManagementFailed(code):
+            // The one failure with a cause worth naming: the kernel requires
+            // root or the console user, so this is what a login window or a
+            // fast-user-switched-away session looks like.
+            if code == kIOReturnNotPrivileged {
+                return "Power management refused the sleep request: "
+                    + "Sleepy is not running as the console user."
+            }
+            return "Power management refused the sleep request "
+                + "(IOReturn 0x\(String(format: "%08x", UInt32(bitPattern: code))))."
+        }
+    }
+}
+
+/// Sleeps the machine by asking the power manager directly, through the two
+/// public IOKit calls that `/usr/bin/pmset sleepnow` is itself made of.
+///
+/// This is the route with nothing to give up. `IOPMSleepSystem` is often
+/// described as requiring root; its header says otherwise — "caller must be
+/// root **or the console user**" — and `pmset` proves it, sleeping the Mac for
+/// an ordinary user while holding no power-related entitlement of its own.
+///
+/// It is also the only route that survives the App Sandbox untouched.
+/// `application.sb` grants every sandboxed app `RootDomainUserClient`
+/// unconditionally, so this needs no entitlement beyond the sandbox itself, no
+/// consent prompt, and no subprocess. See `docs/APP_STORE.md`.
+public struct PowerManagementSleeper: SystemSleeping {
+    public init() {}
+
+    public func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+        // Off the main thread on principle, like the others: the call returns
+        // once the request is accepted, but that is the power manager's promise
+        // rather than ours to rely on.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let connection = IOPMFindPowerManagement(mach_port_t(MACH_PORT_NULL))
+            guard connection != 0 else {
+                completion(.failure(SleepError.powerManagementFailed(code: kIOReturnNoDevice)))
+                return
+            }
+            defer { IOServiceClose(connection) }
+
+            let result = IOPMSleepSystem(connection)
+            if result == kIOReturnSuccess {
+                completion(.success(()))
+            } else {
+                completion(.failure(SleepError.powerManagementFailed(code: result)))
+            }
         }
     }
 }
 
 /// Sleeps the machine with `/usr/bin/pmset sleepnow`.
 ///
-/// The alternatives are worse: `IOPMSleepSystem` needs root, and the System
-/// Events AppleScript route triggers an Automation consent prompt and can be
-/// revoked in Privacy settings later, leaving the app's one function broken.
-/// `pmset sleepnow` needs neither privilege nor consent.
+/// Kept as the middle rung of the fallback chain rather than as the way in.
+/// `PowerManagementSleeper` makes the same two IOKit calls this subprocess
+/// would, without the fork, the exec, or the question of whether App Review
+/// likes a GUI app shelling out to a system binary. What `pmset` still buys is
+/// a second opinion: if the direct call ever fails for a reason particular to
+/// how this process is talking to the power manager, the same request from a
+/// separate process is a genuinely different attempt.
 public struct PMSetSleeper: SystemSleeping {
     private static let pmsetPath = "/usr/bin/pmset"
 

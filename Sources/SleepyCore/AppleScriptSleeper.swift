@@ -2,12 +2,16 @@ import Foundation
 
 /// Sleeps the machine by asking System Events to do it.
 ///
-/// This exists for builds that cannot reach `pmset`: inside the App Sandbox the
-/// binary is out of reach and no entitlement brings it back, so Apple events
-/// are the route left. It costs exactly what `PMSetSleeper` was chosen to
-/// avoid — a consent prompt the first time, and an entry in Privacy & Security
-/// ▸ Automation that the user can revoke later, silently breaking the app's one
-/// function.
+/// The last rung of the chain, and the one that is never expected to be
+/// reached. It was written for the sandbox, on the assumption that a sandboxed
+/// build could sleep the Mac no other way; that assumption turned out to be
+/// wrong — `PowerManagementSleeper` works sandboxed, so this is now a backstop
+/// for a machine where both IOKit routes have failed rather than a route the
+/// App Store forces on anyone.
+///
+/// It costs what the other two do not: a consent prompt the first time, and an
+/// entry in Privacy & Security ▸ Automation that the user can revoke later,
+/// silently breaking the app's one function. That is why it is last.
 ///
 /// Three requirements, each of which fails differently when forgotten:
 /// - `NSAppleEventsUsageDescription` in Info.plist, without which the request
@@ -50,10 +54,9 @@ public struct AppleScriptSleeper: SystemSleeping {
 
 /// Tries one sleeper and then another.
 ///
-/// This is what lets a single build work on both sides of the sandbox. A direct
-/// build sleeps through `pmset` and never sends an Apple event at all, so it
-/// never asks for consent; a sandboxed build finds `pmset` unreachable and
-/// falls through to the route that does.
+/// This is what lets a single build work on both sides of the sandbox — and,
+/// now that the first rung works everywhere, what keeps the two rungs below it
+/// from ever being reached. Nesting one of these inside another chains three.
 public struct FallbackSleeper: SystemSleeping {
     private let primary: SystemSleeping
     private let fallback: SystemSleeping
@@ -81,19 +84,22 @@ public struct FallbackSleeper: SystemSleeping {
 /// Which route to sleep by.
 ///
 /// A hidden preference rather than a switch in the window: it exists so one
-/// build can be tested both ways before deciding how the app ships, not so
+/// build can be tested every way before deciding how the app ships, not so
 /// users have to hold an opinion about Apple events.
 ///
-///     defaults write com.sleepy.app sleepMethod applescript
+///     defaults write com.sleepy.app sleepMethod pmset
 ///
 /// Read once at launch, so changing it needs a relaunch.
 public enum SleepMethod: String, CaseIterable {
-    /// `pmset`, falling back to Apple events when it cannot be reached.
+    /// IOKit, then `pmset`, then Apple events. What ships.
     case auto
-    /// `pmset` only. Fails outright in a sandboxed build — which is the point
-    /// when what you are testing is whether it fails.
+    /// `IOPMSleepSystem` only. Works sandboxed and unsandboxed alike, and is
+    /// what `auto` reaches first, so forcing it only proves the fallbacks are
+    /// never doing the work.
+    case powerManagement = "iokit"
+    /// `pmset` only — the subprocess route, on its own.
     case pmset
-    /// Apple events only, consent prompt and all, even where `pmset` works.
+    /// Apple events only, consent prompt and all, even where IOKit works.
     case appleScript = "applescript"
 
     public static let `default` = SleepMethod.auto
@@ -101,7 +107,16 @@ public enum SleepMethod: String, CaseIterable {
     public func makeSleeper() -> SystemSleeping {
         switch self {
         case .auto:
-            return FallbackSleeper(primary: PMSetSleeper(), fallback: AppleScriptSleeper())
+            // Ordered by what each costs when it works: nothing, a subprocess,
+            // a consent prompt the user can revoke. A normal launch stops at
+            // the first and the other two are never constructed into use.
+            return FallbackSleeper(
+                primary: PowerManagementSleeper(),
+                fallback: FallbackSleeper(primary: PMSetSleeper(),
+                                          fallback: AppleScriptSleeper())
+            )
+        case .powerManagement:
+            return PowerManagementSleeper()
         case .pmset:
             return PMSetSleeper()
         case .appleScript:

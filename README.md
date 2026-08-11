@@ -136,29 +136,30 @@ It detects mouse movement with
 which reports *when* the last mouse event arrived but never what it was — so
 Sleepy sees movement in every app without becoming an input monitor. The wake
 watch asks the same API about the keyboard as well, and gets the same kind of
-answer: that a key was pressed at some point, never which one. Sleep
-itself goes through `/usr/bin/pmset sleepnow`, which needs no privileges. The
-alternatives are worse: `IOPMSleepSystem` requires root, and the System Events
-AppleScript route triggers an Automation consent prompt that can later be
-revoked, silently breaking the app's only feature.
+answer: that a key was pressed at some point, never which one.
+
+Sleep itself goes through `IOPMSleepSystem`, the public IOKit call that
+`/usr/bin/pmset sleepnow` is made of — its header asks for "root **or the
+console user**", and a menu bar app you launched is the console user. No
+privileges, no subprocess, no consent prompt.
 
 Movement is read from hardware events only, so a screen-sharing session or a
 window manager warping the cursor won't hold sleep off. Drags count as
 movement — a slow drag would otherwise read as a perfectly still mouse.
 
-### The other sleep route
+### The other sleep routes
 
-There is a second way to sleep the Mac, for builds that can't reach `pmset` —
-the App Sandbox puts it out of reach and offers no entitlement that brings it
-back. That route asks System Events to do it over an Apple event, which works
-inside the sandbox but costs a consent prompt on first use and an entry in
-Privacy & Security ▸ Automation that can be revoked later.
+There are two more, kept as fallbacks and not expected to run: `/usr/bin/pmset
+sleepnow` as a subprocess, and an Apple event asking System Events to do it. The
+last one costs a consent prompt on first use and an entry in Privacy & Security
+▸ Automation that can be revoked later, which is why it is last.
 
-The default, `auto`, tries `pmset` and only falls through to Apple events if it
-fails. A normal build therefore never sends an Apple event and never asks for
-anything. Either route can be forced, for testing which is which:
+The default, `auto`, tries them in that order and stops at the first that works
+— so a normal build never spawns anything and never asks for anything. Any route
+can be forced, for testing which is which:
 
 ```bash
+defaults write com.sleepy.app sleepMethod iokit        # IOPMSleepSystem only
 defaults write com.sleepy.app sleepMethod pmset        # pmset only
 defaults write com.sleepy.app sleepMethod applescript  # Apple events only
 defaults write com.sleepy.app sleepMethod auto         # the default
@@ -166,7 +167,17 @@ defaults write com.sleepy.app sleepMethod auto         # the default
 
 It's read at launch, so quit and reopen Sleepy after changing it.
 
-To see what survives the sandbox, build one:
+### The App Store
+
+Sleepy runs sandboxed with no exceptions at all — `IOPMSleepSystem` is reachable
+from inside the App Sandbox, which grants every app the `RootDomainUserClient`
+it needs. So the store build's entitlements file is a single key, there is no
+consent prompt, and nothing about how the app works has to change.
+[docs/APP_STORE.md](docs/APP_STORE.md) is the evidence, including what was
+measured on both sides of the sandbox and the one thing that doesn't survive it
+(the `utmpx` login database, which costs the remote-login alert its hostnames).
+
+Build one to see for yourself:
 
 ```bash
 ENTITLEMENTS=Resources/SleepyMAS.entitlements make app
@@ -182,7 +193,9 @@ build, switching the sleep route, and the wake-reason probe. Run it bare for the
 menu, or name a task: `./run_task.sh sandbox`, `./run_task.sh 2f`.
 
 [docs/VERIFYING.md](docs/VERIFYING.md) is the checklist for testing a change on
-a real Mac — the sleep sequence, the wake watch, and the two sleep routes.
+a real Mac — the sleep sequence, the wake watch, and the three sleep routes.
+[docs/APP_STORE.md](docs/APP_STORE.md) is what survives the App Sandbox, and why
+the store is open.
 
 ```bash
 make test     # run the test suite
@@ -202,7 +215,7 @@ The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
 |---|---|
 | `Sources/SleepyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
 | `Sources/Sleepy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleepyCoreTests/` | 103 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, and preference clamping. |
+| `Tests/SleepyCoreTests/` | 124 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, and preference clamping. |
 | `scripts/` | Bundle assembly, signing/notarization, icon generation. |
 
 `SleepCoordinator` takes time and mouse-idle age as *arguments* rather than

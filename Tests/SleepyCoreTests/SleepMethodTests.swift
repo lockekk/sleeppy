@@ -1,15 +1,25 @@
 import XCTest
 @testable import SleepyCore
 
-/// `AppleScriptSleeper` itself is not tested here: running it would either
-/// sleep the machine or raise a consent dialog, neither of which belongs in a
-/// test suite. What is tested is the part that decides *whether* it gets used.
+/// No real sleeper is constructed and run here: `PowerManagementSleeper` and
+/// `PMSetSleeper` would sleep the machine and `AppleScriptSleeper` would raise
+/// a consent dialog, none of which belongs in a test suite. What is tested is
+/// the part that decides *whether* each gets used.
 final class SleepMethodTests: XCTestCase {
     func testAutoIsTheDefault() {
         XCTAssertEqual(SleepMethod.default, .auto)
         XCTAssertEqual(SleepMethod(rawValue: "auto"), .auto)
+        XCTAssertEqual(SleepMethod(rawValue: "iokit"), .powerManagement)
         XCTAssertEqual(SleepMethod(rawValue: "pmset"), .pmset)
         XCTAssertEqual(SleepMethod(rawValue: "applescript"), .appleScript)
+    }
+
+    /// Each route has to stay addressable by name, since testing one against a
+    /// real Mac means forcing it and nothing else.
+    func testEveryRouteHasADistinctName() {
+        let names = SleepMethod.allCases.map(\.rawValue)
+        XCTAssertEqual(Set(names).count, names.count, "\(names)")
+        XCTAssertEqual(SleepMethod.allCases.count, 4)
     }
 
     // MARK: - Fallback
@@ -62,6 +72,45 @@ final class SleepMethodTests: XCTestCase {
         XCTAssertEqual(code, -1743)
     }
 
+    /// What `auto` is built from: three rungs, and the two that cost something
+    /// are untouched as long as the first works.
+    func testNestingChainsThreeRoutesAndStopsAtTheFirstThatWorks() {
+        let iokit = RecordingSleeper()
+        let pmset = RecordingSleeper()
+        let appleScript = RecordingSleeper()
+        let sleeper = FallbackSleeper(
+            primary: iokit,
+            fallback: FallbackSleeper(primary: pmset, fallback: appleScript)
+        )
+
+        sleeper.sleepNow { _ in }
+
+        XCTAssertEqual(iokit.callCount, 1)
+        XCTAssertEqual(pmset.callCount, 0, "a working IOKit route must never spawn pmset")
+        XCTAssertEqual(appleScript.callCount, 0, "and must never raise a consent prompt")
+    }
+
+    func testTheChainFallsThroughOneRungAtATime() {
+        let iokit = RecordingSleeper()
+        iokit.result = .failure(SleepError.powerManagementFailed(code: kIOReturnNotPrivileged))
+        let pmset = RecordingSleeper()
+        pmset.result = .failure(SleepError.commandFailed(status: 1, message: "unreachable"))
+        let appleScript = RecordingSleeper()
+        let sleeper = FallbackSleeper(
+            primary: iokit,
+            fallback: FallbackSleeper(primary: pmset, fallback: appleScript)
+        )
+
+        var results: [Result<Void, Error>] = []
+        sleeper.sleepNow { results.append($0) }
+
+        XCTAssertEqual(iokit.callCount, 1)
+        XCTAssertEqual(pmset.callCount, 1)
+        XCTAssertEqual(appleScript.callCount, 1)
+        XCTAssertEqual(results.count, 1)
+        XCTAssertNoThrow(try results[0].get())
+    }
+
     func testEachMethodIsCalledExactlyOnce() {
         let primary = RecordingSleeper()
         primary.result = .failure(SleepError.commandFailed(status: 1, message: ""))
@@ -95,6 +144,21 @@ final class SleepMethodTests: XCTestCase {
         let message = SleepError.appleEventFailed(code: -42, message: "   ")
             .errorDescription ?? ""
         XCTAssertTrue(message.contains("-42"), message)
+    }
+
+    /// The kernel wants root or the console user. Saying so beats printing a
+    /// bare IOReturn at somebody who has fast-user-switched away.
+    func testTheNotPrivilegedErrorSaysWhatTheKernelWanted() {
+        let message = SleepError.powerManagementFailed(code: kIOReturnNotPrivileged)
+            .errorDescription ?? ""
+        XCTAssertTrue(message.contains("console user"), message)
+    }
+
+    func testOtherPowerManagementErrorsQuoteTheCode() {
+        let message = SleepError.powerManagementFailed(code: kIOReturnNoDevice)
+            .errorDescription ?? ""
+        XCTAssertTrue(message.contains(String(format: "%08x", UInt32(bitPattern: kIOReturnNoDevice))),
+                      message)
     }
 }
 
