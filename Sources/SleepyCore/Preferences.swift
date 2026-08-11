@@ -1,0 +1,70 @@
+import Foundation
+
+/// The two knobs, persisted in UserDefaults.
+///
+/// Both are clamped on read as well as write: defaults are world-writable via
+/// `defaults write`, and a zero or negative quiet window would defeat the only
+/// thing this app exists to do.
+public final class Preferences {
+    public enum Key {
+        public static let countdownSeconds = "countdownSeconds"
+        public static let quietSeconds = "quietSeconds"
+    }
+
+    public static let countdownRange: ClosedRange<TimeInterval> = 0...60
+    public static let quietRange: ClosedRange<TimeInterval> = 0.5...30
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        defaults.register(defaults: [
+            Key.countdownSeconds: SleepCoordinator.Config.default.countdown,
+            Key.quietSeconds: SleepCoordinator.Config.default.quiet,
+        ])
+    }
+
+    public var countdownSeconds: TimeInterval {
+        get {
+            Self.clamp(defaults.double(forKey: Key.countdownSeconds),
+                       to: Self.countdownRange,
+                       fallback: SleepCoordinator.Config.default.countdown)
+        }
+        set {
+            defaults.set(Self.clamp(newValue,
+                                    to: Self.countdownRange,
+                                    fallback: SleepCoordinator.Config.default.countdown),
+                         forKey: Key.countdownSeconds)
+        }
+    }
+
+    public var quietSeconds: TimeInterval {
+        get {
+            Self.clamp(defaults.double(forKey: Key.quietSeconds),
+                       to: Self.quietRange,
+                       fallback: SleepCoordinator.Config.default.quiet)
+        }
+        set {
+            defaults.set(Self.clamp(newValue,
+                                    to: Self.quietRange,
+                                    fallback: SleepCoordinator.Config.default.quiet),
+                         forKey: Key.quietSeconds)
+        }
+    }
+
+    public var config: SleepCoordinator.Config {
+        SleepCoordinator.Config(countdown: countdownSeconds, quiet: quietSeconds)
+    }
+
+    /// NaN compares false against every bound, so an unparseable stored value
+    /// would slip through a plain min/max clamp and poison every deadline it
+    /// touched. It is treated as "no usable value", not as a bound.
+    private static func clamp(
+        _ value: TimeInterval,
+        to range: ClosedRange<TimeInterval>,
+        fallback: TimeInterval
+    ) -> TimeInterval {
+        guard value.isFinite else { return fallback }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+}

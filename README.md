@@ -1,1 +1,176 @@
-# sleepy
+# Sleepy
+
+A menu bar app that puts your Mac to sleep **after you've actually stopped touching it**.
+
+<p align="center">
+  <img src="docs/icon.png" alt="Sleepy" width="128">
+</p>
+
+## The problem
+
+Pick **Apple menu → Sleep** and macOS sleeps *immediately* — while your hand is
+still on the mouse, still travelling back from the menu you just clicked. That
+last bit of movement lands in the middle of the sleep transition and the Mac
+wakes straight back up. You end up doing it two or three times, or closing the
+lid instead.
+
+Sleepy replaces that one menu item with a sleep that waits its turn.
+
+## What it does
+
+Click the moon in the menu bar:
+
+1. **Counts down 5 seconds**, so you can let go of the mouse. Moving during the
+   countdown is expected and doesn't delay anything.
+2. **Waits for 2 seconds of no mouse movement.** Any movement resets the full
+   two seconds — a late twitch buys back the whole window, not just what's left
+   of it.
+3. **Sleeps.**
+
+Click again at any point to cancel. If you never stop moving the mouse, it never
+sleeps — that's the point, you're still working.
+
+The menu bar icon shows where it is: the countdown as a number, then a filling
+row of dots as stillness accumulates.
+
+| Action | Result |
+|---|---|
+| Left click | Start the sequence, or cancel one in progress |
+| Right click | Menu: last sleep, sleep history, Preferences…, About, Quit |
+
+Both delays are configurable in Preferences, along with launch at login.
+
+## Sleep history
+
+Sleepy logs how long each sleep actually took, so you can see what the waiting
+is buying you. The right-click menu shows the headline, and **Sleep History**
+breaks it down:
+
+```
+Last sleep: 7.3s · 7m ago
+Sleep History ▸  Today: 4 sleeps · avg 7.8s · longest 12.6s
+                 ─────────────────────────────────────────
+                 19:24 — 7.3s  (2.3s settling, 1 restart)
+                 18:31 — 5.0s  (mouse already still)
+                 17:01 — 12.6s (7.6s settling, 3 restarts)
+                 15:31 — 6.1s  (1.1s settling)
+                 Yesterday 15:45 — 8.4s (3.4s settling, 2 restarts)
+                 ─────────────────────────────────────────
+                 Clear History
+```
+
+Each row is one sleep:
+
+- **Total** — from clicking the icon to the machine being told to sleep.
+- **Settling** — how much of that was spent waiting for the mouse *after* the
+  countdown had already finished. This is the part your hand cost you;
+  `mouse already still` means it cost nothing.
+- **Restarts** — how many times the mouse moved during that wait, each one
+  buying back the whole stillness window.
+
+The last 50 sleeps are kept, the menu lists the most recent 5, and the summary
+covers the current calendar day. Nothing leaves your Mac — it's a small JSON
+blob in the app's own preferences, and **Clear History** removes it.
+
+## Install
+
+Download the DMG from [Releases](https://github.com/lockekk/sleepy/releases),
+drag Sleepy to Applications, and launch it. It's signed and notarized, so it
+opens without any Gatekeeper detour.
+
+There's no Dock icon and no window — look for the moon in the menu bar.
+
+To have it always available, turn on **Launch at login** in Preferences.
+
+### Or build it yourself
+
+Requires Xcode 15+ (macOS 13+ to run):
+
+```bash
+git clone https://github.com/lockekk/sleepy.git
+cd sleepy
+make app        # → build/Sleepy.app
+open build/Sleepy.app
+```
+
+## Permissions
+
+**Sleepy asks for nothing.** No Accessibility, no Input Monitoring, no
+Automation, no sandbox exceptions, no network access.
+
+It detects mouse movement with
+[`CGEventSource.secondsSinceLastEventType`](https://developer.apple.com/documentation/coregraphics/cgeventsource/1454615-secondssincelasteventtype),
+which reports *when* the last mouse event arrived but never what it was — so
+Sleepy sees movement in every app without becoming an input monitor. Sleep
+itself goes through `/usr/bin/pmset sleepnow`, which needs no privileges. The
+alternatives are worse: `IOPMSleepSystem` requires root, and the System Events
+AppleScript route triggers an Automation consent prompt that can later be
+revoked, silently breaking the app's only feature.
+
+Movement is read from hardware events only, so a screen-sharing session or a
+window manager warping the cursor won't hold sleep off. Drags count as
+movement — a slow drag would otherwise read as a perfectly still mouse.
+
+## Development
+
+```bash
+make test     # run the test suite
+make app      # build build/Sleepy.app (universal, ad-hoc signed)
+make run      # build and launch
+make icon     # regenerate Resources/AppIcon.icns from scripts/make_icon.swift
+make dmg      # signed + notarized DMG (see below)
+make clean
+```
+
+The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
+`swift build` and `swift test` work directly.
+
+### Layout
+
+| Path | What's in it |
+|---|---|
+| `Sources/SleepyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
+| `Sources/Sleepy/` | The AppKit shell: status item, preferences window, login item. |
+| `Tests/SleepyCoreTests/` | 52 tests covering the sleep sequence, the driver, history, and preference clamping. |
+| `scripts/` | Bundle assembly, signing/notarization, icon generation. |
+
+`SleepCoordinator` takes time and mouse-idle age as *arguments* rather than
+reading them, so a complete arm → countdown → settle → sleep sequence runs in
+the test suite in microseconds and never touches the real machine.
+
+### Releasing
+
+Needs an Apple Developer Program membership: a **Developer ID Application**
+certificate in the keychain, and a notarytool keychain profile created once
+with
+
+```bash
+xcrun notarytool store-credentials "sleepy-notary" \
+    --apple-id <your-apple-id> --team-id <your-team-id>
+```
+
+(the password it asks for is an [app-specific
+password](https://account.apple.com), not your Apple ID password). Then:
+
+```bash
+# bump VERSION first
+make dmg     # → build/Sleepy.dmg, signed, notarized and stapled
+```
+
+The script fails loudly rather than shipping a half-signed artifact: a
+notarization that comes back `Invalid` is an error even though `notarytool`
+exits 0 for it, and the closing success line only prints when notarization
+actually happened. `ALLOW_UNNOTARIZED=1` skips notarization for local testing —
+the result trips Gatekeeper on every Mac but the one that built it, so never
+distribute one.
+
+Verify a build with:
+
+```bash
+spctl -a -vv build/Sleepy.app
+# want: accepted, source=Notarized Developer ID
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
