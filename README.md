@@ -177,6 +177,9 @@ history is separate, and `defaults write com.sleepy.app …` won't reach it.
 
 ## Development
 
+[docs/VERIFYING.md](docs/VERIFYING.md) is the checklist for testing a change on
+a real Mac — the sleep sequence, the wake watch, and the two sleep routes.
+
 ```bash
 make test     # run the test suite
 make app      # build build/Sleepy.app (universal, ad-hoc signed)
