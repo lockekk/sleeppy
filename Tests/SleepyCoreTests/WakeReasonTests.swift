@@ -38,6 +38,26 @@ final class WakeReasonTests: XCTestCase {
         XCTAssertEqual(WakeReason.classify(wakeType: "", wakeReason: "ARPT"), .network)
     }
 
+    /// Recorded verbatim from `IOPMrootDomain` on the Apple Silicon Mac this is
+    /// developed on, after a Wake on LAN magic packet. Note the empty wake type:
+    /// the reason string is the only thing there is to go on, and until `enet`
+    /// was matched this landed in `.unknown` and got watched — so a Mac woken
+    /// remotely to be worked on was a candidate for being slept again.
+    func testEthernetMagicPacketWakeIsNetworkNotUnknown() {
+        let reason = "smc.sysState.Wake(0x70070000) enet SMC.OutboxNotEmpty "
+            + "nub-spmi-a0.0x0B Enet.MagicPacket"
+        let classified = WakeReason.classify(wakeType: "", wakeReason: reason)
+        XCTAssertEqual(classified, .network)
+        XCTAssertFalse(classified.mayBeAccidental)
+    }
+
+    /// The deliberate reasons are checked before the network ones, so a string
+    /// carrying both still reads as the person.
+    func testALidOpenOutranksANetworkReasonInTheSameString() {
+        XCTAssertEqual(WakeReason.classify(wakeType: "", wakeReason: "EC.LidOpen enet"),
+                       .deliberate)
+    }
+
     func testUnfamiliarWordingIsUnknownAndStillWatched() {
         // A bare USB port name, a Mac that reports nothing at all, and a string
         // from some future macOS.

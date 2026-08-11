@@ -43,7 +43,15 @@ public enum WakeReason: Equatable {
         if scheduledTypes.contains(where: type.contains) { return .scheduled }
 
         if reason.contains("rtc") || reason.contains("alarm") { return .scheduled }
-        if reason.contains("gige") || reason.contains("arpt") { return .network }
+
+        // `enet` and `magicpacket` are what an Apple Silicon Mac woken over
+        // Ethernet reports, in a reason string that carries no wake type at all
+        // to go with it. Without them such a wake reads as `.unknown`, gets
+        // watched, and — since Wake on LAN is somebody arriving, not a knocked
+        // desk — the Mac is put back to sleep underneath the person who just
+        // woke it to use it.
+        let networkReasons = ["gige", "arpt", "enet", "magicpacket", "wakeonlan"]
+        if networkReasons.contains(where: reason.contains) { return .network }
 
         // Everything else — a bare USB port name like "XHC1", a blank string, a
         // word this was never taught — stays unknown on purpose.
