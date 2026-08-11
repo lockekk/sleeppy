@@ -32,6 +32,11 @@
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 someone. MIT licensed.</string>
+	<!-- Shown in the consent prompt, and only ever reached by the Apple event
+	     sleep route: a pmset build never sends one and never asks. Required
+	     even so — without this key the request is refused before any prompt. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Sleepy needs permission to control System Events so it can put this Mac to sleep.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

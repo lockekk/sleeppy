@@ -8,6 +8,12 @@ public protocol SystemSleeping {
 
 public enum SleepError: LocalizedError {
     case commandFailed(status: Int32, message: String)
+    case appleEventFailed(code: Int, message: String)
+
+    /// The user said no to the consent prompt, or turned Sleepy off in Privacy
+    /// & Security afterwards. Worth its own wording: the generic AppleScript
+    /// message names neither the setting nor the way back.
+    private static let notPermitted = -1743
 
     public var errorDescription: String? {
         switch self {
@@ -16,6 +22,16 @@ public enum SleepError: LocalizedError {
             return detail.isEmpty
                 ? "`pmset sleepnow` exited with status \(status)."
                 : "`pmset sleepnow` failed: \(detail)"
+
+        case let .appleEventFailed(code, message):
+            if code == Self.notPermitted {
+                return "Sleepy isn’t allowed to control System Events. "
+                    + "Turn Sleepy on in System Settings ▸ Privacy & Security ▸ Automation."
+            }
+            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return detail.isEmpty
+                ? "System Events refused the sleep request (error \(code))."
+                : "System Events refused the sleep request: \(detail)"
         }
     }
 }

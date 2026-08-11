@@ -6,14 +6,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let history = SleepHistory()
     private var statusItem: StatusItemController!
     private var driver: SleepDriver!
+    private var wakeWatcher: WakeWatcher!
     private var preferencesWindow: PreferencesWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = StatusItemController(history: history)
         driver = SleepDriver(
             configProvider: { [preferences] in preferences.config },
+            // Chosen once, here: switching route is a test, and a test wants a
+            // relaunch anyway.
+            sleeper: preferences.sleepMethod.makeSleeper(),
             history: history
         )
+        wakeWatcher = WakeWatcher(configProvider: { [preferences] in preferences.wakeConfig })
+        observePowerNotifications()
 
         driver.onPhaseChange = { [weak statusItem] phase in
             statusItem?.render(phase)
@@ -21,15 +27,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         driver.onSleepFailure = { [weak self] error in
             self?.presentSleepFailure(error)
         }
-        statusItem.onToggle = { [weak driver] in
-            driver?.toggle()
+        wakeWatcher.onSleepRequested = { [weak driver] in
+            // Into the normal sequence rather than straight to `pmset`, so an
+            // automatic sleep gets the same stillness check, the same history
+            // entry, and the same last chance to pause it as a clicked one.
+            driver?.arm()
         }
-        statusItem.onCancel = { [weak driver] in
-            driver?.cancel()
+        statusItem.onToggle = { [weak self] in
+            // A click is input, so the watch would call itself off within the
+            // second anyway — but the user taking the wheel should not depend
+            // on a tick landing first.
+            self?.wakeWatcher.cancel()
+            self?.driver.toggle()
+        }
+        statusItem.onCancel = { [weak self] in
+            self?.wakeWatcher.cancel()
+            self?.driver.cancel()
         }
         statusItem.onOpenPreferences = { [weak self] in
             self?.showPreferences()
         }
+    }
+
+    /// The wake is what starts a watch; the sleep is what ends one, whichever
+    /// route it arrived by — the Apple menu, `pmset`, or macOS itself deciding
+    /// the machine has been idle long enough.
+    private func observePowerNotifications() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(systemDidWake),
+                           name: NSWorkspace.didWakeNotification, object: nil)
+        center.addObserver(self, selector: #selector(systemWillSleep),
+                           name: NSWorkspace.willSleepNotification, object: nil)
+    }
+
+    @objc private func systemDidWake() {
+        wakeWatcher.systemDidWake()
+    }
+
+    @objc private func systemWillSleep() {
+        wakeWatcher.systemWillSleep()
     }
 
     private func showPreferences() {

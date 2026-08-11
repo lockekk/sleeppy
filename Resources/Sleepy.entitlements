@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    Direct distribution: Developer ID, hardened runtime, notarized.
+
+    The one entitlement here permits sending Apple events, which the hardened
+    runtime otherwise blocks outright. It costs nothing on its own — no prompt
+    appears until an event is actually sent, and the default `pmset` route never
+    sends one. It is here so the Apple event route can be tested in a build
+    signed exactly the way the shipping one is.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

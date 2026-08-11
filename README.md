@@ -48,6 +48,30 @@ already down to waiting on the mouse.
 
 Both delays are configurable in Preferences, along with launch at login.
 
+## Sleeping again after an accidental wake
+
+A knocked desk, a cat, a brushed trackpad — the Mac wakes exactly as if you had
+sat down, and then stays awake all night. Turn on **Sleep again after an
+accidental wake** in Preferences and Sleepy watches the wakes that a keyboard or
+mouse could have caused:
+
+- **Touch anything at all** — a key, a click, a nudge of the mouse — and it
+  stands down for good. Somebody is evidently here.
+- **Touch nothing for the whole cooldown** (2 minutes by default) and it runs
+  the normal sleep sequence and puts the Mac back.
+
+Wakes it can attribute to the lid, the power button, the power adapter, a
+scheduled task or the network are left alone — those are either deliberate or
+none of its business. The wake reason comes from `IOPMrootDomain`, which is
+readable without any privileges; the wording is undocumented and varies between
+Macs, so anything unrecognised is treated as possibly accidental and watched.
+
+If something else puts the Mac to sleep first — the Apple menu, `pmset`, macOS
+idling out on its own — that's a fine outcome and the watch simply ends.
+
+The watch is silent: nothing appears in the menu bar until the cooldown runs out
+and the ordinary countdown starts, which is your last chance to catch it.
+
 ## Sleep history
 
 Sleepy logs how long each sleep actually took, so you can see what the waiting
@@ -110,7 +134,9 @@ Automation, no sandbox exceptions, no network access.
 It detects mouse movement with
 [`CGEventSource.secondsSinceLastEventType`](https://developer.apple.com/documentation/coregraphics/cgeventsource/1454615-secondssincelasteventtype),
 which reports *when* the last mouse event arrived but never what it was — so
-Sleepy sees movement in every app without becoming an input monitor. Sleep
+Sleepy sees movement in every app without becoming an input monitor. The wake
+watch asks the same API about the keyboard as well, and gets the same kind of
+answer: that a key was pressed at some point, never which one. Sleep
 itself goes through `/usr/bin/pmset sleepnow`, which needs no privileges. The
 alternatives are worse: `IOPMSleepSystem` requires root, and the System Events
 AppleScript route triggers an Automation consent prompt that can later be
@@ -119,6 +145,35 @@ revoked, silently breaking the app's only feature.
 Movement is read from hardware events only, so a screen-sharing session or a
 window manager warping the cursor won't hold sleep off. Drags count as
 movement — a slow drag would otherwise read as a perfectly still mouse.
+
+### The other sleep route
+
+There is a second way to sleep the Mac, for builds that can't reach `pmset` —
+the App Sandbox puts it out of reach and offers no entitlement that brings it
+back. That route asks System Events to do it over an Apple event, which works
+inside the sandbox but costs a consent prompt on first use and an entry in
+Privacy & Security ▸ Automation that can be revoked later.
+
+The default, `auto`, tries `pmset` and only falls through to Apple events if it
+fails. A normal build therefore never sends an Apple event and never asks for
+anything. Either route can be forced, for testing which is which:
+
+```bash
+defaults write com.sleepy.app sleepMethod pmset        # pmset only
+defaults write com.sleepy.app sleepMethod applescript  # Apple events only
+defaults write com.sleepy.app sleepMethod auto         # the default
+```
+
+It's read at launch, so quit and reopen Sleepy after changing it.
+
+To see what survives the sandbox, build one:
+
+```bash
+ENTITLEMENTS=Resources/SleepyMAS.entitlements make app
+```
+
+A sandboxed build gets its own container: its preferences start empty, its sleep
+history is separate, and `defaults write com.sleepy.app …` won't reach it.
 
 ## Development
 
@@ -140,7 +195,7 @@ The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
 |---|---|
 | `Sources/SleepyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
 | `Sources/Sleepy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleepyCoreTests/` | 67 tests covering the sleep sequence, pause and resume, the driver, history, and preference clamping. |
+| `Tests/SleepyCoreTests/` | 103 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, and preference clamping. |
 | `scripts/` | Bundle assembly, signing/notarization, icon generation. |
 
 `SleepCoordinator` takes time and mouse-idle age as *arguments* rather than

@@ -13,6 +13,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private let countdownStepper = NSStepper()
     private let quietField = NSTextField()
     private let quietStepper = NSStepper()
+    private let autoSleepCheckbox = NSButton(
+        checkboxWithTitle: "Sleep again after an accidental wake", target: nil, action: nil)
+    private let cooldownField = NSTextField()
+    private let cooldownStepper = NSStepper()
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
 
     private lazy var secondsFormatter: NumberFormatter = {
@@ -28,7 +32,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         self.onChange = onChange
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 200),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -65,28 +69,41 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         configure(field: quietField, stepper: quietStepper,
                   range: Preferences.quietRange, increment: 0.5,
                   action: #selector(quietChanged))
+        configure(field: cooldownField, stepper: cooldownStepper,
+                  range: Preferences.wakeCooldownRange, increment: 15,
+                  action: #selector(cooldownChanged))
 
+        autoSleepCheckbox.target = self
+        autoSleepCheckbox.action = #selector(autoSleepToggled)
         launchAtLoginCheckbox.target = self
         launchAtLoginCheckbox.action = #selector(launchAtLoginToggled)
 
         let grid = NSGridView(views: [
             [label("Wait before sleeping:"), row(countdownField, countdownStepper), label("seconds")],
             [label("Then mouse still for:"), row(quietField, quietStepper), label("seconds")],
+            [NSGridCell.emptyContentView, autoSleepCheckbox, NSGridCell.emptyContentView],
+            [label("If untouched for:"), row(cooldownField, cooldownStepper), label("seconds")],
             [NSGridCell.emptyContentView, launchAtLoginCheckbox, NSGridCell.emptyContentView],
         ])
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.rowSpacing = 12
         grid.columnSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
-        // Let the checkbox label run past the narrow "seconds" column instead
+        // Let the checkbox labels run past the narrow "seconds" column instead
         // of being clipped by it.
-        grid.mergeCells(inHorizontalRange: NSRange(location: 1, length: 2),
-                        verticalRange: NSRange(location: 2, length: 1))
+        for checkboxRow in [2, 4] {
+            grid.mergeCells(inHorizontalRange: NSRange(location: 1, length: 2),
+                            verticalRange: NSRange(location: checkboxRow, length: 1))
+        }
 
         let explanation = NSTextField(wrappingLabelWithString:
             "Clicking the menu bar icon waits out the countdown, then holds off "
             + "until the mouse has stopped moving — so a hand still on the mouse "
-            + "can’t wake the Mac straight back up.")
+            + "can’t wake the Mac straight back up.\n\n"
+            + "After a wake that a keyboard or mouse could have caused, Sleepy "
+            + "watches for a while: touch anything at all and it stands down, "
+            + "otherwise it puts the Mac back to sleep. A wake from the lid, the "
+            + "power button or the network is left alone.")
         explanation.translatesAutoresizingMaskIntoConstraints = false
         explanation.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         explanation.textColor = .secondaryLabelColor
@@ -151,7 +168,19 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         countdownStepper.doubleValue = preferences.countdownSeconds
         quietField.doubleValue = preferences.quietSeconds
         quietStepper.doubleValue = preferences.quietSeconds
+        autoSleepCheckbox.state = preferences.autoSleepAfterWake ? .on : .off
+        cooldownField.doubleValue = preferences.wakeCooldownSeconds
+        cooldownStepper.doubleValue = preferences.wakeCooldownSeconds
+        updateCooldownAvailability()
         launchAtLoginCheckbox.state = LoginItem.isEnabled ? .on : .off
+    }
+
+    /// The cooldown means nothing while the feature is off, and a live field
+    /// under an unchecked box reads as though it still does something.
+    private func updateCooldownAvailability() {
+        let isOn = autoSleepCheckbox.state == .on
+        cooldownField.isEnabled = isOn
+        cooldownStepper.isEnabled = isOn
     }
 
     /// Writing through `Preferences` clamps the value, so read it straight back
@@ -169,6 +198,19 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         quietField.doubleValue = preferences.quietSeconds
         quietStepper.doubleValue = preferences.quietSeconds
         onChange()
+    }
+
+    /// No `onChange()`: the watcher reads its settings when a wake arrives, so
+    /// there is never a running one to disturb.
+    @objc private func autoSleepToggled(_ sender: NSButton) {
+        preferences.autoSleepAfterWake = sender.state == .on
+        updateCooldownAvailability()
+    }
+
+    @objc private func cooldownChanged(_ sender: NSControl) {
+        preferences.wakeCooldownSeconds = sender.doubleValue
+        cooldownField.doubleValue = preferences.wakeCooldownSeconds
+        cooldownStepper.doubleValue = preferences.wakeCooldownSeconds
     }
 
     @objc private func launchAtLoginToggled(_ sender: NSButton) {

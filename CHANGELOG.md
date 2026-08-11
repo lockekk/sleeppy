@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+- **Sleep again after an accidental wake** (off by default). After a wake a
+  keyboard or mouse could have caused, Sleepy watches for a cooldown — 2
+  minutes by default, configurable. Any input at all calls it off; nothing
+  touched for the whole cooldown and the Mac goes back to sleep. Wakes
+  attributed to the lid, power button, power adapter, a scheduled task or the
+  network are left alone, and a sleep from anywhere else simply ends the watch.
+  The wake reason is read from `IOPMrootDomain` — no privileges, no subprocess.
+- A second way to sleep the Mac, for builds that can't reach `pmset`: an Apple
+  event to System Events, which works inside the App Sandbox at the cost of a
+  consent prompt. The default `auto` tries `pmset` first and only falls through
+  on failure, so an ordinary build still asks for nothing. Forced either way
+  with `defaults write com.sleepy.app sleepMethod pmset|applescript|auto`, and
+  `ENTITLEMENTS=Resources/SleepyMAS.entitlements make app` builds a sandboxed
+  one to test against.
+
 - Left click now **pauses** a running sequence instead of cancelling it, and a
   further click continues from exactly where it was held — the remaining grace
   period is kept, not restarted. A pause taken after the countdown has finished

@@ -42,6 +42,53 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(preferences.quietSeconds, Preferences.quietRange.lowerBound)
     }
 
+    /// Sleeping a Mac nobody clicked on has to be asked for.
+    func testAutoSleepAfterWakeIsOffByDefault() {
+        XCTAssertFalse(preferences.autoSleepAfterWake)
+        XCTAssertEqual(preferences.wakeConfig, .default)
+        XCTAssertEqual(preferences.wakeCooldownSeconds, WakeWatcher.Config.default.cooldown)
+    }
+
+    func testRoundTripsTheWakeSettings() {
+        preferences.autoSleepAfterWake = true
+        preferences.wakeCooldownSeconds = 300
+        XCTAssertEqual(Preferences(defaults: defaults).wakeConfig,
+                       WakeWatcher.Config(isEnabled: true, cooldown: 300))
+    }
+
+    func testClampsTheCooldownToItsRange() {
+        preferences.wakeCooldownSeconds = 9_000
+        XCTAssertEqual(preferences.wakeCooldownSeconds, Preferences.wakeCooldownRange.upperBound)
+
+        preferences.wakeCooldownSeconds = 1
+        XCTAssertEqual(preferences.wakeCooldownSeconds, Preferences.wakeCooldownRange.lowerBound)
+
+        defaults.set(Double.nan, forKey: Preferences.Key.wakeCooldownSeconds)
+        XCTAssertEqual(preferences.wakeCooldownSeconds, WakeWatcher.Config.default.cooldown)
+    }
+
+    func testSleepMethodDefaultsToAutoAndRoundTrips() {
+        XCTAssertEqual(preferences.sleepMethod, .auto)
+
+        preferences.sleepMethod = .appleScript
+        XCTAssertEqual(Preferences(defaults: defaults).sleepMethod, .appleScript)
+    }
+
+    /// It is set by hand with `defaults write`, so it will be misspelled. An
+    /// app that cannot sleep at all is a worse answer than ignoring the typo.
+    func testUnreadableSleepMethodFallsBackToAuto() {
+        defaults.set("carrier pigeon", forKey: Preferences.Key.sleepMethod)
+        XCTAssertEqual(preferences.sleepMethod, .auto)
+
+        defaults.set(42, forKey: Preferences.Key.sleepMethod)
+        XCTAssertEqual(preferences.sleepMethod, .auto)
+    }
+
+    func testSleepMethodIgnoresCase() {
+        defaults.set("AppleScript", forKey: Preferences.Key.sleepMethod)
+        XCTAssertEqual(preferences.sleepMethod, .appleScript)
+    }
+
     /// `defaults write` can put anything in there, and a zero-second quiet
     /// window would quietly disable the feature the app is named after.
     func testClampsHostileValuesWrittenDirectlyToDefaults() {

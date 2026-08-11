@@ -13,9 +13,10 @@
 #
 # Set NOTARY_PROFILE to use a different one.
 #
-# Unlike a Flutter app, Sleepy has no restricted entitlements and no nested
-# code, so there is no provisioning profile to embed and nothing to sign
-# inside-out. Certificate + hardened runtime + notarization is the whole story.
+# Sleepy has no nested code and no entitlement that needs a provisioning
+# profile — Apple events are permitted by the certificate alone — so there is
+# nothing to sign inside-out. Certificate + hardened runtime + notarization is
+# the whole story. ENTITLEMENTS overrides the file used.
 
 set -euo pipefail
 
@@ -68,7 +69,11 @@ echo "==> Signing identity: $IDENTITY"
 echo "==> Signing $APP_BUNDLE"
 # --options=runtime is the hardened runtime, which notarization requires.
 # --timestamp gets a secure timestamp from Apple, which it also requires.
+# The entitlements permit Apple events, which the hardened runtime blocks by
+# default — needed only by the fallback sleep route, and harmless until it runs.
+ENTITLEMENTS="${ENTITLEMENTS:-$REPO_ROOT/Resources/Sleepy.entitlements}"
 codesign --force --options=runtime --timestamp \
+    --entitlements "$ENTITLEMENTS" \
     --sign "$IDENTITY" "$APP_BUNDLE"
 
 echo "==> Verifying signature"

@@ -70,7 +70,19 @@ printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 # unsigned Mach-O outright ("Launchd job spawn failed", POSIX 163), and copying
 # the executable into the bundle invalidates the signature SwiftPM gave it.
 # deploy_macos.sh re-signs over this with Developer ID.
-codesign --force --sign - "$APP_BUNDLE"
+#
+# ENTITLEMENTS is how a sandboxed test build is made:
+#     ENTITLEMENTS=Resources/SleepyMAS.entitlements ./scripts/build_app.sh
+sign_args=(--force --sign -)
+if [ -n "${ENTITLEMENTS:-}" ]; then
+    if [ ! -f "$ENTITLEMENTS" ]; then
+        echo "Error: no entitlements file at $ENTITLEMENTS" >&2
+        exit 1
+    fi
+    echo "==> Signing with $ENTITLEMENTS"
+    sign_args+=(--entitlements "$ENTITLEMENTS")
+fi
+codesign "${sign_args[@]}" "$APP_BUNDLE"
 
 echo "==> Built $APP_BUNDLE"
 lipo -archs "$APP_BUNDLE/Contents/MacOS/$APP_NAME" | sed 's/^/    architectures: /'

@@ -9,10 +9,16 @@ public final class Preferences {
     public enum Key {
         public static let countdownSeconds = "countdownSeconds"
         public static let quietSeconds = "quietSeconds"
+        public static let autoSleepAfterWake = "autoSleepAfterWake"
+        public static let wakeCooldownSeconds = "wakeCooldownSeconds"
+        public static let sleepMethod = "sleepMethod"
     }
 
     public static let countdownRange: ClosedRange<TimeInterval> = 0...60
     public static let quietRange: ClosedRange<TimeInterval> = 0.5...30
+    /// Long enough that a person fetching a coffee is not slept on, short
+    /// enough that an accidental wake does not cost an hour of battery.
+    public static let wakeCooldownRange: ClosedRange<TimeInterval> = 15...900
 
     private let defaults: UserDefaults
 
@@ -21,6 +27,9 @@ public final class Preferences {
         defaults.register(defaults: [
             Key.countdownSeconds: SleepCoordinator.Config.default.countdown,
             Key.quietSeconds: SleepCoordinator.Config.default.quiet,
+            Key.autoSleepAfterWake: WakeWatcher.Config.default.isEnabled,
+            Key.wakeCooldownSeconds: WakeWatcher.Config.default.cooldown,
+            Key.sleepMethod: SleepMethod.default.rawValue,
         ])
     }
 
@@ -52,8 +61,42 @@ public final class Preferences {
         }
     }
 
+    public var autoSleepAfterWake: Bool {
+        get { defaults.bool(forKey: Key.autoSleepAfterWake) }
+        set { defaults.set(newValue, forKey: Key.autoSleepAfterWake) }
+    }
+
+    public var wakeCooldownSeconds: TimeInterval {
+        get {
+            Self.clamp(defaults.double(forKey: Key.wakeCooldownSeconds),
+                       to: Self.wakeCooldownRange,
+                       fallback: WakeWatcher.Config.default.cooldown)
+        }
+        set {
+            defaults.set(Self.clamp(newValue,
+                                    to: Self.wakeCooldownRange,
+                                    fallback: WakeWatcher.Config.default.cooldown),
+                         forKey: Key.wakeCooldownSeconds)
+        }
+    }
+
+    /// Deliberately not in the Preferences window: a way to test both routes on
+    /// one build, not a choice to put in front of users. Anything unrecognised
+    /// falls back to `.auto` rather than leaving the app unable to sleep.
+    public var sleepMethod: SleepMethod {
+        get {
+            let stored = defaults.string(forKey: Key.sleepMethod) ?? ""
+            return SleepMethod(rawValue: stored.lowercased()) ?? .default
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.sleepMethod) }
+    }
+
     public var config: SleepCoordinator.Config {
         SleepCoordinator.Config(countdown: countdownSeconds, quiet: quietSeconds)
+    }
+
+    public var wakeConfig: WakeWatcher.Config {
+        WakeWatcher.Config(isEnabled: autoSleepAfterWake, cooldown: wakeCooldownSeconds)
     }
 
     /// NaN compares false against every bound, so an unparseable stored value
