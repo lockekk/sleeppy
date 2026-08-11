@@ -1,10 +1,11 @@
 # Verifying Sleepy on a Mac
 
-Everything on the `pause-resume-countdown` branch was written on a Linux box,
-where a macOS-only SwiftPM package cannot compile. **Nothing here has been built
-or run.** This is the list of what to check, in the order that stops you wasting
-time: the compiler first, then behaviour, then the sandbox question that decides
-how the app can be distributed.
+All of this was written on a Linux box, where a macOS-only SwiftPM package
+cannot compile. It has since been built on a Mac, and section 0 passes — but
+**nothing below section 0 has been observed on real hardware**: not the menu
+bar, not a sleep, not a wake, not the sandbox. That is what this list is for,
+in the order that stops you wasting time: the compiler first, then behaviour,
+then the sandbox question that decides how the app can be distributed.
 
 Work top to bottom. Each section says what to run, what should happen, and what
 it means when it doesn't.
@@ -17,12 +18,12 @@ it means when it doesn't.
 make test
 ```
 
-**Expect:** 103 tests, all passing.
+**Expect:** 103 tests, all passing. This much is confirmed — it compiles and the
+suite is green on an Apple Silicon Mac, so the IOKit bridging in
+`WakeReason.swift` and the `NSGridView` row indices in
+`PreferencesWindowController.swift` are past the compiler at least.
 
-Nothing below this line is meaningful until this passes. If it doesn't compile,
-send me the errors — the likely spots are the IOKit calls in `WakeReason.swift`
-(CoreFoundation bridging) and the `NSGridView` row indices in
-`PreferencesWindowController.swift`.
+Nothing below this line is meaningful until this passes on your machine too.
 
 ```bash
 make run        # build and launch; look for the moon in the menu bar
@@ -225,8 +226,9 @@ an Apple event, and never asks the user for anything.
 
 ## Known gaps
 
-- **None of this has been compiled.** Shell and plist syntax are checked; the
-  Swift is hand-verified only.
+- **Only section 0 has actually been run.** The package compiles and the suite
+  passes on a Mac; everything from section 1 down — every behaviour, every
+  prompt, every sleep — is hand-verified only.
 - The wake-reason strings are matched to wordings I know rather than to your
   hardware — step 3d closes that.
 - The 1.5-second grace at the start of a watch is my choice, not your spec: the

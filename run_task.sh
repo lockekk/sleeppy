@@ -14,9 +14,19 @@
 #
 # Most tasks need macOS. `clean` and `verify` work anywhere, so the repo stays
 # usable from a Linux checkout.
+#
+# Given a task name, the exit status is that task's own: 0 if it worked,
+# non-zero if it didn't. So `./run_task.sh test && ./run_task.sh build` does
+# what it looks like it does, and CI can call this directly.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT" || exit 1
+
+# Set by the quit task. The menu loop reads this to decide whether to stop,
+# which leaves the exit status free to mean what it normally means: whether the
+# task succeeded. Overloading the status for both is how `./run_task.sh test`
+# used to report a pass on a red suite.
+SHOULD_QUIT=0
 
 APP_NAME="Sleepy"
 BUNDLE_ID="com.sleepy.app"
@@ -236,41 +246,41 @@ process_input() {
 
     case "$input_lower" in
         1|"test")
-            require_macos || return 0
+            require_macos || return 1
             echo "--- RUNNING TEST SUITE ---"
-            swift test || { echo "Tests failed."; return 0; }
+            swift test || { echo "Tests failed."; return 1; }
             ;;
 
         2|"run")
-            require_macos || return 0
-            build_app "UNIVERSAL" || return 0
+            require_macos || return 1
+            build_app "UNIVERSAL" || return 1
             launch_app
             ;;
 
         2f|"run-fast")
-            require_macos || return 0
-            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 0
+            require_macos || return 1
+            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 1
             launch_app
             ;;
 
         3|"build")
-            require_macos || return 0
-            build_app "UNIVERSAL" || return 0
+            require_macos || return 1
+            build_app "UNIVERSAL" || return 1
             ;;
 
         3f|"build-fast")
-            require_macos || return 0
-            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 0
+            require_macos || return 1
+            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 1
             ;;
 
         4|"sandbox")
-            require_macos || return 0
+            require_macos || return 1
             if [ ! -f "$SANDBOX_ENTITLEMENTS" ]; then
                 echo "Missing $SANDBOX_ENTITLEMENTS"
-                return 0
+                return 1
             fi
             ENTITLEMENTS="$SANDBOX_ENTITLEMENTS" ARCHS="${ARCHS:-$(uname -m)}" \
-                build_app "SANDBOXED (App Store conditions)" || return 0
+                build_app "SANDBOXED (App Store conditions)" || return 1
             echo ""
             show_entitlements
             echo ""
@@ -287,12 +297,12 @@ process_input() {
             ;;
 
         5|"method"|"sleep-method")
-            require_macos || return 0
+            require_macos || return 1
             choose_sleep_method
             ;;
 
         6|"probe"|"wake")
-            require_macos || return 0
+            require_macos || return 1
             probe_wake_reason
             ;;
 
@@ -301,16 +311,16 @@ process_input() {
             ;;
 
         8|"dmg"|"release")
-            require_macos || return 0
+            require_macos || return 1
             echo "--- SIGNED + NOTARIZED DMG ---"
             echo "Needs a Developer ID cert and a notarytool profile; see README."
-            ./scripts/deploy_macos.sh || return 0
+            ./scripts/deploy_macos.sh || return 1
             ;;
 
         9|"icon")
-            require_macos || return 0
+            require_macos || return 1
             echo "--- REGENERATING AppIcon.icns ---"
-            swift scripts/make_icon.swift . || return 0
+            swift scripts/make_icon.swift . || return 1
             ;;
 
         10|"clean")
@@ -320,7 +330,7 @@ process_input() {
             ;;
 
         11|"reset-automation"|"tcc")
-            require_macos || return 0
+            require_macos || return 1
             echo "--- RESETTING AUTOMATION CONSENT ---"
             echo "The next Apple event sleep will ask for permission again."
             tccutil reset AppleEvents "$BUNDLE_ID"
@@ -331,16 +341,18 @@ process_input() {
                 "${PAGER:-less}" docs/VERIFYING.md
             else
                 echo "docs/VERIFYING.md is missing."
+                return 1
             fi
             ;;
 
         q|"quit"|"exit")
             echo "Exiting..."
-            return 1
+            SHOULD_QUIT=1
             ;;
 
         *)
             echo "Invalid selection: $1"
+            return 1
             ;;
     esac
     return 0
@@ -376,8 +388,10 @@ while true; do
     echo ""
     read -p "Select a task (1-12 or q): " input
 
+    # A failed task leaves the menu up — you almost always want another go at
+    # it. Only the quit task ends the loop.
     run_timed_task "$input"
-    if [ $? -ne 0 ]; then
+    if [ "$SHOULD_QUIT" -eq 1 ]; then
         break
     fi
 done
