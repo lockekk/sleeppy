@@ -164,18 +164,179 @@ final class SleepDriverTests: XCTestCase {
         XCTAssertEqual(driver.phase, .idle)
     }
 
-    func testToggleArmsAndCancels() {
+    // MARK: - Pause and resume
+
+    /// Click, click, click: start, hold, continue.
+    func testToggleArmsPausesAndContinues() {
         let driver = makeDriver()
         mouse.secondsSinceMoved = 60
 
         driver.toggle()
-        XCTAssertTrue(driver.isArmed)
-        driver.toggle()
-        XCTAssertFalse(driver.isArmed)
+        XCTAssertEqual(driver.phase, .counting(remaining: 5))
 
-        clock += 60
+        clock += 2
+        driver.tick()
+        driver.toggle()
+        XCTAssertTrue(driver.isPaused)
+        XCTAssertEqual(driver.phase, .paused(remaining: 3))
+
+        clock += 100
+        driver.toggle()
+        XCTAssertEqual(driver.phase, .counting(remaining: 3))
+
+        clock += 3
+        driver.tick()
+        XCTAssertEqual(sleeper.callCount, 1)
+    }
+
+    /// The pause has to survive the ticks that a still-running timer would
+    /// deliver, since the driver's own timer is not what the tests drive.
+    func testPausedDriverDoesNotSleepHoweverLongItIsTicked() {
+        let driver = makeDriver()
+        mouse.secondsSinceMoved = 60
+        driver.arm()
+
+        clock += 2
+        driver.pause()
+
+        for _ in 0..<600 {
+            clock += 1
+            driver.tick()
+        }
+        XCTAssertEqual(sleeper.callCount, 0)
+        XCTAssertEqual(driver.phase, .paused(remaining: 3))
+    }
+
+    func testPausingDuringSettlingResumesIntoSettling() {
+        let driver = makeDriver()
+        mouse.secondsSinceMoved = 0
+        driver.arm()
+
+        clock = 105
+        driver.tick()
+        XCTAssertEqual(driver.phase, .settling(quietRemaining: 2))
+
+        driver.pause()
+        XCTAssertEqual(driver.phase, .paused(remaining: 0))
+
+        // Mouse moves while paused; that is what a pause is for.
+        clock = 200
+        mouse.secondsSinceMoved = 0
+        driver.resume()
+        XCTAssertEqual(driver.phase, .settling(quietRemaining: 2))
+
+        clock = 202
+        mouse.secondsSinceMoved = 2
+        driver.tick()
+        XCTAssertEqual(sleeper.callCount, 1)
+    }
+
+    /// Time spent paused is not time the sleep took, so it must not inflate the
+    /// number the history menu reports.
+    func testPausedTimeIsLeftOutOfTheRecordedDuration() {
+        let history = makeHistory()
+        let driver = makeDriver(history: history)
+
+        mouse.secondsSinceMoved = 60
+        driver.arm()
+
+        clock = 102
+        driver.tick()
+        driver.pause()
+        // Held for a minute.
+        clock = 162
+        driver.resume()
+        // Three seconds of countdown left.
+        clock = 165
+        driver.tick()
+
+        XCTAssertEqual(sleeper.callCount, 1)
+        let record = try! XCTUnwrap(history.last)
+        XCTAssertEqual(record.total, 5, accuracy: 0.001, "5s of countdown, not 65s of wall clock")
+        XCTAssertEqual(record.settling, 0)
+    }
+
+    func testSettlingTimeExcludesAPauseTakenDuringIt() {
+        let history = makeHistory()
+        let driver = makeDriver(history: history)
+
+        mouse.secondsSinceMoved = 0
+        driver.arm()
+        clock = 105
+        driver.tick()
+
+        // One second of settling, then a long hold, then one more second.
+        clock = 106
+        mouse.secondsSinceMoved = 1
+        driver.tick()
+        driver.pause()
+        clock = 306
+        driver.resume()
+        clock = 308
+        mouse.secondsSinceMoved = 2
+        driver.tick()
+
+        let record = try! XCTUnwrap(history.last)
+        XCTAssertEqual(record.settling, 3, accuracy: 0.001, "1s before the hold, 2s after it")
+        XCTAssertEqual(record.total, 8, accuracy: 0.001)
+    }
+
+    /// Resuming reports the full quiet window again. That is a resume, not a
+    /// twitch, and counting it as a restart would libel the mouse.
+    func testResumingIsNotCountedAsAMouseRestart() {
+        let history = makeHistory()
+        let driver = makeDriver(history: history)
+
+        mouse.secondsSinceMoved = 0
+        driver.arm()
+        clock = 105
+        driver.tick()
+        clock = 106
+        mouse.secondsSinceMoved = 1
+        driver.tick()
+
+        driver.pause()
+        clock = 200
+        driver.resume()
+        clock = 202
+        mouse.secondsSinceMoved = 2
+        driver.tick()
+
+        XCTAssertEqual(history.last?.restarts, 0)
+    }
+
+    func testCancelWhilePausedEndsTheSequence() {
+        let history = makeHistory()
+        let driver = makeDriver(history: history)
+        mouse.secondsSinceMoved = 60
+        driver.arm()
+
+        clock += 2
+        driver.pause()
+        driver.cancel()
+        XCTAssertEqual(driver.phase, .idle)
+        XCTAssertFalse(driver.isPaused)
+
+        clock += 600
         driver.tick()
         XCTAssertEqual(sleeper.callCount, 0)
+        XCTAssertTrue(history.records.isEmpty)
+    }
+
+    func testPublishesPauseAndResume() {
+        let driver = makeDriver()
+        var phases: [SleepPhase] = []
+        mouse.secondsSinceMoved = 60
+        driver.arm()
+        driver.onPhaseChange = { phases.append($0) }
+
+        clock += 2
+        driver.pause()
+        XCTAssertEqual(phases.last, .paused(remaining: 3))
+
+        clock += 10
+        driver.resume()
+        XCTAssertEqual(phases.last, .counting(remaining: 3))
     }
 
     // MARK: - History

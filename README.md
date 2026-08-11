@@ -27,16 +27,24 @@ Click the moon in the menu bar:
    of it.
 3. **Sleeps.**
 
-Click again at any point to cancel. If you never stop moving the mouse, it never
-sleeps — that's the point, you're still working.
+Click again at any point to **pause**. The countdown holds where it is and the
+next click picks it up from exactly there, rather than starting the whole thing
+over — pause at 3 seconds left, come back in an hour, and it continues at 3. A
+pause taken during the stillness wait resumes still waiting on the mouse. To
+call the sequence off entirely, right click and choose **Cancel Sleep**.
 
-The menu bar icon shows where it is: the countdown as a number, then a filling
-row of dots as stillness accumulates.
+If you never stop moving the mouse, it never sleeps — that's the point, you're
+still working.
+
+The menu bar icon shows where it is: the countdown as a number, **red** for its
+last 5 seconds, then a filling row of dots as stillness accumulates. A paused
+sequence shows its held value dimmed and in brackets — `(3)`, or `(·)` if it was
+already down to waiting on the mouse.
 
 | Action | Result |
 |---|---|
-| Left click | Start the sequence, or cancel one in progress |
-| Right click | Menu: last sleep, sleep history, Preferences…, About, Quit |
+| Left click | Start the sequence · pause a running one · continue a paused one |
+| Right click | Menu: Sleep/Pause/Continue, Cancel Sleep, last sleep, sleep history, Preferences…, About, Quit |
 
 Both delays are configurable in Preferences, along with launch at login.
 
@@ -61,7 +69,8 @@ Sleep History ▸  Today: 4 sleeps · avg 7.8s · longest 12.6s
 
 Each row is one sleep:
 
-- **Total** — from clicking the icon to the machine being told to sleep.
+- **Total** — from clicking the icon to the machine being told to sleep. Time
+  spent paused is left out; it measures the sleep, not the errand.
 - **Settling** — how much of that was spent waiting for the mouse *after* the
   countdown had already finished. This is the part your hand cost you;
   `mouse already still` means it cost nothing.
@@ -131,7 +140,7 @@ The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
 |---|---|
 | `Sources/SleepyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
 | `Sources/Sleepy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleepyCoreTests/` | 52 tests covering the sleep sequence, the driver, history, and preference clamping. |
+| `Tests/SleepyCoreTests/` | 67 tests covering the sleep sequence, pause and resume, the driver, history, and preference clamping. |
 | `scripts/` | Bundle assembly, signing/notarization, icon generation. |
 
 `SleepCoordinator` takes time and mouse-idle age as *arguments* rather than

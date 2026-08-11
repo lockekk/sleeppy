@@ -38,6 +38,9 @@ public final class SleepDriver {
     private var settlingSince: TimeInterval?
     private var lastQuietRemaining: TimeInterval?
     private var restarts = 0
+    /// When the current hold started, so its seconds can be taken back out of
+    /// the measurements on resume.
+    private var pausedAt: TimeInterval?
     /// Built when sleep is requested, committed only once the request succeeds.
     private var pendingRecord: SleepRecord?
 
@@ -81,9 +84,20 @@ public final class SleepDriver {
     public var isArmed: Bool { coordinator.isArmed }
     public var phase: SleepPhase { coordinator.phase }
 
-    /// Arms if idle, cancels if already armed. This is what a click does.
+    public var isPaused: Bool {
+        if case .paused = coordinator.phase { return true }
+        return false
+    }
+
+    /// Arms if idle, pauses what is running, resumes what is held. This is what
+    /// a click does — cancelling is the menu's job.
     public func toggle() {
-        if coordinator.isArmed { cancel() } else { arm() }
+        switch coordinator.phase {
+        case .idle: arm()
+        case .counting, .settling: pause()
+        case .paused: resume()
+        case .sleeping: break
+        }
     }
 
     public func arm() {
@@ -104,11 +118,46 @@ public final class SleepDriver {
         publish()
     }
 
+    /// Holds a running sequence. The timer stops with it — a paused coordinator
+    /// has nothing to advance, so ticking it would only burn wake-ups.
+    public func pause() {
+        // A second pause would restamp the hold and hand back seconds the
+        // sequence never actually spent running.
+        guard !isPaused else { return }
+        let timestamp = now()
+        coordinator.pause(now: timestamp)
+        guard isPaused else { return }
+        stopTimer()
+        pausedAt = timestamp
+        // Resuming reports the full quiet window again, which would otherwise
+        // be read below as the mouse having moved.
+        lastQuietRemaining = nil
+        publish()
+    }
+
+    /// Picks a held sequence back up and starts ticking again.
+    public func resume() {
+        guard isPaused else { return }
+        let timestamp = now()
+        coordinator.resume(now: timestamp)
+        // Time spent paused is not time the sleep took, so the origins the
+        // record is measured from move forward by the length of the hold.
+        if let pausedAt {
+            let held = timestamp - pausedAt
+            armedAt = armedAt.map { $0 + held }
+            settlingSince = settlingSince.map { $0 + held }
+        }
+        pausedAt = nil
+        publish()
+        startTimer()
+    }
+
     private func resetMeasurements(armedAt: TimeInterval?) {
         self.armedAt = armedAt
         settlingSince = nil
         lastQuietRemaining = nil
         restarts = 0
+        pausedAt = nil
         pendingRecord = nil
     }
 
@@ -171,7 +220,8 @@ public final class SleepDriver {
                 restarts: restarts
             )
 
-        case .idle, .counting:
+        // A pause is accounted for on resume, where its length is known.
+        case .idle, .counting, .paused:
             break
         }
     }

@@ -10,6 +10,10 @@ public enum SleepPhase: Equatable {
     /// `quietRemaining` is how much more stillness is needed, and it goes back
     /// up to the full quiet window every time the mouse moves.
     case settling(quietRemaining: TimeInterval)
+    /// Held by a click. `remaining` is what was left of the grace period, and
+    /// nothing advances until it is picked back up. Zero means the countdown
+    /// had already finished, so resuming goes straight back to the mouse.
+    case paused(remaining: TimeInterval)
     /// Terminal: the sleep command has been handed to the system.
     case sleeping
 }
@@ -43,7 +47,9 @@ public final class SleepCoordinator {
     public private(set) var phase: SleepPhase = .idle
 
     private var config: Config
-    /// Absolute time the grace period ends; nil whenever the coordinator is idle.
+    /// Absolute time the grace period ends; nil whenever nothing is running —
+    /// idle, paused, or already asleep. It stays set through `.settling`, where
+    /// it reads as "the countdown is behind us".
     private var countdownEnd: TimeInterval?
 
     public init(config: Config = .default) {
@@ -71,9 +77,41 @@ public final class SleepCoordinator {
         phase = .idle
     }
 
-    /// Arms when idle, cancels otherwise. This is what a status item click does.
+    /// Holds the sequence where it stands. What is left of the grace period is
+    /// kept, so resuming continues the countdown rather than restarting it.
+    ///
+    /// Only a running sequence can be held: idle has nothing to hold, and by
+    /// `.sleeping` the request is already with the system.
+    public func pause(now: TimeInterval) {
+        guard let countdownEnd else { return }
+        // Past the countdown there is nothing to carry: the stillness wait is
+        // measured from the mouse itself, not accumulated here, so zero
+        // remaining means "resume straight back into settling".
+        phase = .paused(remaining: max(0, countdownEnd - now))
+        self.countdownEnd = nil
+    }
+
+    /// Picks a held sequence back up from exactly where it was.
+    public func resume(now: TimeInterval) {
+        guard case let .paused(remaining) = phase else { return }
+        countdownEnd = now + remaining
+        // Resuming into settling shows the full quiet window rather than
+        // guessing at the mouse; the next `advance` replaces it with the truth.
+        phase = remaining > 0
+            ? .counting(remaining: remaining)
+            : .settling(quietRemaining: config.quiet)
+    }
+
+    /// Arms when idle, pauses what is running, resumes what is held. This is
+    /// what a status item click does.
     public func toggle(now: TimeInterval) {
-        if isArmed { cancel() } else { arm(now: now) }
+        switch phase {
+        case .idle: arm(now: now)
+        case .counting, .settling: pause(now: now)
+        case .paused: resume(now: now)
+        // The system already has the request; a click cannot call it back.
+        case .sleeping: break
+        }
     }
 
     /// Advances the machine. Call this on a timer while `isArmed`.
@@ -84,6 +122,8 @@ public final class SleepCoordinator {
     ///   and it is the caller's cue to actually put the machine to sleep.
     @discardableResult
     public func advance(now: TimeInterval, secondsSinceMouseMoved: TimeInterval) -> SleepPhase {
+        // No deadline means nothing to advance: idle, paused, or already asleep
+        // all hold their phase however long the caller keeps ticking.
         guard let countdownEnd else { return phase }
 
         if now < countdownEnd {

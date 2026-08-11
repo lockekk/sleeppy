@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.onToggle = { [weak driver] in
             driver?.toggle()
         }
+        statusItem.onCancel = { [weak driver] in
+            driver?.cancel()
+        }
         statusItem.onOpenPreferences = { [weak self] in
             self?.showPreferences()
         }

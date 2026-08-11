@@ -11,12 +11,19 @@ final class StatusItemController: NSObject {
     /// How many past sleeps the History submenu lists.
     private static let recentCount = 5
 
+    /// Mirrors the left click, so the menu never offers a different verb from
+    /// the one the icon is currently answering to.
+    private let actionItem = NSMenuItem(title: "Sleep Now", action: nil, keyEquivalent: "")
+    /// The only way out of the sequence, now that clicking pauses instead of
+    /// cancelling. Hidden while there is nothing to cancel.
+    private let cancelItem = NSMenuItem(title: "Cancel Sleep", action: nil, keyEquivalent: "")
     private let lastSleepItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let historyItem = NSMenuItem(title: "Sleep History", action: nil, keyEquivalent: "")
     private let historySubmenu = NSMenu()
 
-    /// Left click — arm, or cancel if already armed.
+    /// Left click — arm, pause, or resume, depending on where the sequence is.
     var onToggle: (() -> Void)?
+    var onCancel: (() -> Void)?
     var onOpenPreferences: (() -> Void)?
 
     init(history: SleepHistory) {
@@ -51,7 +58,13 @@ final class StatusItemController: NSObject {
     }
 
     private func buildMenu() {
-        menu.addItem(withTitle: "Sleep Now", action: #selector(sleepNow), keyEquivalent: "")
+        // Assigned here rather than at the property, so the targets set at the
+        // end of this method have an action to attach to.
+        actionItem.action = #selector(toggleSleep)
+        menu.addItem(actionItem)
+        cancelItem.action = #selector(cancelSleep)
+        cancelItem.isHidden = true
+        menu.addItem(cancelItem)
         menu.addItem(.separator())
 
         // Rebuilt from history every time the menu opens; see refreshHistory().
@@ -131,8 +144,12 @@ final class StatusItemController: NSObject {
         history.clear()
     }
 
-    @objc private func sleepNow() {
+    @objc private func toggleSleep() {
         onToggle?()
+    }
+
+    @objc private func cancelSleep() {
+        onCancel?()
     }
 
     @objc private func openPreferences() {
@@ -158,6 +175,41 @@ final class StatusItemController: NSObject {
         }
     }
 
+    /// The countdown turns red once it is down to this many seconds, so an
+    /// imminent sleep is obvious without reading the digit. Compared against
+    /// the *displayed* second rather than the raw remainder, so the colour
+    /// changes on the same tick the number does.
+    private static let urgentSeconds = 5
+
+    /// Ceiling, so a fresh 5-second countdown reads "5" and not "4", and the
+    /// last fraction of a second still reads "1" rather than "0".
+    private static func displayedSeconds(_ remaining: TimeInterval) -> Int {
+        max(1, Int(remaining.rounded(.up)))
+    }
+
+    /// Colour only reaches the menu bar through an attributed title, which also
+    /// ignores `button.font` — hence the monospaced digits being re-applied
+    /// here, or the countdown starts jittering again.
+    ///
+    /// No colour means a plain title, which is not the same thing as asking for
+    /// the label colour: a plain title inverts with the menu bar and stays
+    /// legible while the item is highlighted with the menu open.
+    private func setTitle(_ text: String, color: NSColor? = nil) {
+        guard let button = statusItem.button else { return }
+        guard let color else {
+            button.title = text
+            return
+        }
+        button.attributedTitle = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: NSFont.monospacedDigitSystemFont(
+                    ofSize: NSFont.systemFontSize, weight: .regular),
+                .foregroundColor: color,
+            ]
+        )
+    }
+
     /// Reflects a phase in the menu bar. Called on every tick, so it does no
     /// work beyond setting a title and a tooltip.
     func render(_ phase: SleepPhase) {
@@ -165,28 +217,45 @@ final class StatusItemController: NSObject {
 
         switch phase {
         case .idle:
-            button.title = ""
+            setTitle("")
             button.toolTip = "Sleepy — click to sleep"
-            menu.item(at: 0)?.title = "Sleep Now"
+            actionItem.title = "Sleep Now"
+            cancelItem.isHidden = true
 
         case let .counting(remaining):
-            // Ceiling, so a fresh 5-second countdown reads "5" and not "4".
-            button.title = " \(max(1, Int(remaining.rounded(.up))))"
-            button.toolTip = "Sleeping shortly — click to cancel"
-            menu.item(at: 0)?.title = "Cancel Sleep"
+            let seconds = Self.displayedSeconds(remaining)
+            let urgent: NSColor? = seconds <= Self.urgentSeconds ? .systemRed : nil
+            setTitle(" \(seconds)", color: urgent)
+            button.toolTip = "Sleeping shortly — click to pause"
+            actionItem.title = "Pause Sleep"
+            cancelItem.isHidden = false
 
         case let .settling(quietRemaining):
             // Dots fill up as stillness accumulates and drop back to one the
             // moment the mouse moves, so the reset is visible rather than the
-            // item just sitting there looking stuck.
-            button.title = " " + String(repeating: "·", count: Self.settlingDots(quietRemaining))
-            button.toolTip = "Waiting for the mouse to hold still — click to cancel"
-            menu.item(at: 0)?.title = "Cancel Sleep"
+            // item just sitting there looking stuck. Red throughout: this is
+            // strictly closer to sleep than the last red second of countdown.
+            setTitle(" " + String(repeating: "·", count: Self.settlingDots(quietRemaining)),
+                     color: .systemRed)
+            button.toolTip = "Waiting for the mouse to hold still — click to pause"
+            actionItem.title = "Pause Sleep"
+            cancelItem.isHidden = false
+
+        case let .paused(remaining):
+            // Brackets and a dimmed colour rather than a pause glyph: the
+            // readout keeps saying what it was saying, visibly held. Never red —
+            // nothing is imminent while it is paused.
+            let held = remaining > 0 ? "\(Self.displayedSeconds(remaining))" : "·"
+            setTitle(" (\(held))", color: .secondaryLabelColor)
+            button.toolTip = "Paused — click to continue"
+            actionItem.title = "Continue Sleep"
+            cancelItem.isHidden = false
 
         case .sleeping:
-            button.title = ""
+            setTitle("")
             button.toolTip = "Going to sleep…"
-            menu.item(at: 0)?.title = "Sleep Now"
+            actionItem.title = "Sleep Now"
+            cancelItem.isHidden = true
         }
     }
 }

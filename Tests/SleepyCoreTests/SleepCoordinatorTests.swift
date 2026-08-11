@@ -107,12 +107,106 @@ final class SleepCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.advance(now: 200, secondsSinceMouseMoved: still), .idle)
     }
 
-    func testToggleArmsThenCancels() {
+    // MARK: - Pause and resume
+
+    func testToggleArmsThenPausesThenContinues() {
         let coordinator = makeCoordinator()
         coordinator.toggle(now: 100)
-        XCTAssertTrue(coordinator.isArmed)
-        coordinator.toggle(now: 101)
+        XCTAssertEqual(coordinator.phase, .counting(remaining: 5))
+        coordinator.toggle(now: 102)
+        XCTAssertEqual(coordinator.phase, .paused(remaining: 3))
+        coordinator.toggle(now: 110)
+        XCTAssertEqual(coordinator.phase, .counting(remaining: 3))
+    }
+
+    func testPauseHoldsTheCountdownWhereItStands() {
+        let coordinator = makeCoordinator()
+        coordinator.arm(now: 100)
+        _ = coordinator.advance(now: 101.5, secondsSinceMouseMoved: still)
+        coordinator.pause(now: 101.5)
+        XCTAssertEqual(coordinator.phase, .paused(remaining: 3.5))
+        XCTAssertTrue(coordinator.isArmed, "paused is still armed — it has somewhere to go back to")
+    }
+
+    /// A pause has to stop the clock, not just the display: the whole point is
+    /// that a machine left paused never sleeps on its own.
+    func testPausedSequenceNeverSleepsHoweverLongItIsTicked() {
+        let coordinator = makeCoordinator()
+        coordinator.arm(now: 100)
+        coordinator.pause(now: 102)
+        for t in stride(from: 102.5, through: 602.5, by: 0.5) {
+            XCTAssertEqual(coordinator.advance(now: t, secondsSinceMouseMoved: still),
+                           .paused(remaining: 3))
+        }
+    }
+
+    /// The countdown continues from where it was held rather than starting over.
+    func testResumeContinuesTheRemainderInsteadOfRestarting() {
+        let coordinator = makeCoordinator()
+        coordinator.arm(now: 100)
+        coordinator.pause(now: 102)
+        coordinator.resume(now: 500)
+        XCTAssertEqual(coordinator.phase, .counting(remaining: 3))
+        XCTAssertEqual(coordinator.advance(now: 502, secondsSinceMouseMoved: still),
+                       .counting(remaining: 1))
+        XCTAssertEqual(coordinator.advance(now: 503, secondsSinceMouseMoved: still), .sleeping)
+    }
+
+    /// Nothing is banked during settling — the stillness wait is measured from
+    /// the mouse — so a pause there resumes straight back into waiting on it.
+    func testPauseDuringSettlingResumesIntoSettling() {
+        let coordinator = makeCoordinator()
+        coordinator.arm(now: 100)
+        XCTAssertEqual(coordinator.advance(now: 105, secondsSinceMouseMoved: 0),
+                       .settling(quietRemaining: 2))
+
+        coordinator.pause(now: 106)
+        XCTAssertEqual(coordinator.phase, .paused(remaining: 0))
+
+        coordinator.resume(now: 300)
+        XCTAssertEqual(coordinator.phase, .settling(quietRemaining: 2))
+        // Still the full quiet window, counted from the resume onwards.
+        XCTAssertEqual(coordinator.advance(now: 301, secondsSinceMouseMoved: 1),
+                       .settling(quietRemaining: 1))
+        XCTAssertEqual(coordinator.advance(now: 302, secondsSinceMouseMoved: 2), .sleeping)
+    }
+
+    func testPauseDoesNothingWhenThereIsNoSequenceToHold() {
+        let coordinator = makeCoordinator()
+        coordinator.pause(now: 100)
         XCTAssertEqual(coordinator.phase, .idle)
+
+        // And once the request is with the system it cannot be held either.
+        coordinator.arm(now: 100)
+        XCTAssertEqual(coordinator.advance(now: 105, secondsSinceMouseMoved: still), .sleeping)
+        coordinator.pause(now: 105.5)
+        XCTAssertEqual(coordinator.phase, .sleeping)
+    }
+
+    func testResumeDoesNothingWhenNothingIsPaused() {
+        let coordinator = makeCoordinator()
+        coordinator.arm(now: 100)
+        coordinator.resume(now: 101)
+        XCTAssertEqual(coordinator.phase, .counting(remaining: 5), "the deadline must not move")
+        XCTAssertEqual(coordinator.advance(now: 105, secondsSinceMouseMoved: still), .sleeping)
+    }
+
+    func testCancelWhilePausedReturnsToIdle() {
+        let coordinator = makeCoordinator()
+        coordinator.arm(now: 100)
+        coordinator.pause(now: 102)
+        coordinator.cancel()
+        XCTAssertEqual(coordinator.phase, .idle)
+        XCTAssertEqual(coordinator.advance(now: 200, secondsSinceMouseMoved: still), .idle)
+    }
+
+    func testArmingWhilePausedStartsAFreshCountdown() {
+        let coordinator = makeCoordinator()
+        coordinator.arm(now: 100)
+        coordinator.pause(now: 102)
+        coordinator.arm(now: 110)
+        XCTAssertEqual(coordinator.phase, .counting(remaining: 5))
+        XCTAssertEqual(coordinator.advance(now: 115, secondsSinceMouseMoved: still), .sleeping)
     }
 
     func testReArmingRestartsTheCountdownInsteadOfStacking() {
@@ -172,7 +266,8 @@ private func XCTAssertEqual(
 ) {
     switch (actual, expected) {
     case let (.counting(a), .counting(b)),
-         let (.settling(a), .settling(b)):
+         let (.settling(a), .settling(b)),
+         let (.paused(a), .paused(b)):
         XCTAssertEqual(a, b, accuracy: accuracy, file: file, line: line)
     default:
         XCTAssertEqual(actual, expected, file: file, line: line)
