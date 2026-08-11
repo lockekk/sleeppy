@@ -4,6 +4,7 @@ import SleepyCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private let history = SleepHistory()
+    private let remoteSessions: RemoteSessionDetecting = SystemRemoteSessionMonitor()
     private var statusItem: StatusItemController!
     private var driver: SleepDriver!
     private var wakeWatcher: WakeWatcher!
@@ -34,11 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             driver?.arm()
         }
         statusItem.onToggle = { [weak self] in
+            guard let self else { return }
+            // Only an arming click is worth asking about. Pausing or resuming
+            // a sequence already under way disconnects nobody, and a prompt on
+            // every click would be unusable.
+            if case .idle = self.driver.phase, !self.confirmSleepWithRemoteSessions() { return }
             // A click is input, so the watch would call itself off within the
             // second anyway — but the user taking the wheel should not depend
             // on a tick landing first.
-            self?.wakeWatcher.cancel()
-            self?.driver.toggle()
+            self.wakeWatcher.cancel()
+            self.driver.toggle()
         }
         statusItem.onCancel = { [weak self] in
             self?.wakeWatcher.cancel()
@@ -78,6 +84,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         preferencesWindow?.show()
+    }
+
+    /// Asks before a click cuts off somebody working from elsewhere, and
+    /// returns whether to go ahead.
+    ///
+    /// Only the click path asks. The wake watcher faces the same hazard and
+    /// answers it by standing down silently — a machine nobody is sitting at
+    /// has nobody to answer a dialog either.
+    private func confirmSleepWithRemoteSessions() -> Bool {
+        guard preferences.protectRemoteSessions else { return true }
+        let sessions = remoteSessions.activeRemoteSessions()
+        guard !sessions.isEmpty else { return true }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = sessions.count == 1
+            ? "Someone is logged in to this Mac remotely."
+            : "\(sessions.count) people are logged in to this Mac remotely."
+        alert.informativeText = Self.disconnectionWarning(for: sessions)
+
+        alert.addButton(withTitle: "Sleep Anyway")
+        alert.addButton(withTitle: "Cancel")
+        // Cancel takes the Return key as well as Escape. Sleeping is the
+        // destructive answer here, so it should not be the one a reflex picks.
+        alert.buttons[0].keyEquivalent = ""
+        alert.buttons[1].keyEquivalent = "\r"
+
+        // An accessory app is never frontmost, so the alert would otherwise
+        // open behind whatever the user is looking at.
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Names the hosts when they are known. The power-assertion fallback knows
+    /// a session exists without knowing where from, so an empty host is not
+    /// dressed up as one.
+    private static func disconnectionWarning(for sessions: [RemoteSession]) -> String {
+        let hosts = sessions.map(\.host).filter { !$0.isEmpty }
+        guard !hosts.isEmpty else {
+            return "Sleeping now will disconnect them."
+        }
+        return "Sleeping now will disconnect \(ListFormatter.localizedString(byJoining: hosts))."
     }
 
     private func presentSleepFailure(_ error: Error) {

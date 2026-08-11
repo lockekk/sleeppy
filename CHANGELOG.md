@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- **Keep remote logins connected** (on by default). Somebody working over SSH
+  touches no keyboard this Mac can see, so until now they looked exactly like
+  an abandoned machine. Sleepy now checks for open remote logins and treats the
+  two sleep routes differently: a click asks you to confirm, naming the hosts
+  that would be cut off, while an automatic sleep after an accidental wake
+  stands down silently — there being nobody at the machine to answer a dialog.
+  Read from the `utmpx` login database, falling back to the power assertion
+  macOS raises for a remote login when that database is out of reach, as in a
+  sandboxed build. No privileges, no subprocess. Screen sharing opens no
+  terminal and is not covered.
 - **Sleep again after an accidental wake** (off by default). After a wake a
   keyboard or mouse could have caused, Sleepy watches for a cooldown — 2
   minutes by default, configurable. Any input at all calls it off; nothing

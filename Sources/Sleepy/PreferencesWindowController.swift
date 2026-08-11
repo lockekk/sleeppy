@@ -17,6 +17,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         checkboxWithTitle: "Sleep again after an accidental wake", target: nil, action: nil)
     private let cooldownField = NSTextField()
     private let cooldownStepper = NSStepper()
+    private let remoteSessionCheckbox = NSButton(
+        checkboxWithTitle: "Keep remote logins connected", target: nil, action: nil)
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
 
     private lazy var secondsFormatter: NumberFormatter = {
@@ -32,7 +34,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         self.onChange = onChange
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 360),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -75,6 +77,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
 
         autoSleepCheckbox.target = self
         autoSleepCheckbox.action = #selector(autoSleepToggled)
+        remoteSessionCheckbox.target = self
+        remoteSessionCheckbox.action = #selector(remoteSessionsToggled)
         launchAtLoginCheckbox.target = self
         launchAtLoginCheckbox.action = #selector(launchAtLoginToggled)
 
@@ -83,6 +87,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             [label("Then mouse still for:"), row(quietField, quietStepper), label("seconds")],
             [NSGridCell.emptyContentView, autoSleepCheckbox, NSGridCell.emptyContentView],
             [label("If untouched for:"), row(cooldownField, cooldownStepper), label("seconds")],
+            [NSGridCell.emptyContentView, remoteSessionCheckbox, NSGridCell.emptyContentView],
             [NSGridCell.emptyContentView, launchAtLoginCheckbox, NSGridCell.emptyContentView],
         ])
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -91,7 +96,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         grid.column(at: 0).xPlacement = .trailing
         // Let the checkbox labels run past the narrow "seconds" column instead
         // of being clipped by it.
-        for checkboxRow in [2, 4] {
+        for checkboxRow in [2, 4, 5] {
             grid.mergeCells(inHorizontalRange: NSRange(location: 1, length: 2),
                             verticalRange: NSRange(location: checkboxRow, length: 1))
         }
@@ -103,7 +108,11 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             + "After a wake that a keyboard or mouse could have caused, Sleepy "
             + "watches for a while: touch anything at all and it stands down, "
             + "otherwise it puts the Mac back to sleep. A wake from the lid, the "
-            + "power button or the network is left alone.")
+            + "power button or the network is left alone.\n\n"
+            + "Somebody logged in over SSH is working without touching this "
+            + "keyboard, so Sleepy checks: a click asks you to confirm first, "
+            + "and an automatic sleep stands down entirely. Screen sharing "
+            + "opens no terminal, so it can’t be seen this way.")
         explanation.translatesAutoresizingMaskIntoConstraints = false
         explanation.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         explanation.textColor = .secondaryLabelColor
@@ -172,6 +181,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         cooldownField.doubleValue = preferences.wakeCooldownSeconds
         cooldownStepper.doubleValue = preferences.wakeCooldownSeconds
         updateCooldownAvailability()
+        remoteSessionCheckbox.state = preferences.protectRemoteSessions ? .on : .off
         launchAtLoginCheckbox.state = LoginItem.isEnabled ? .on : .off
     }
 
@@ -205,6 +215,12 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     @objc private func autoSleepToggled(_ sender: NSButton) {
         preferences.autoSleepAfterWake = sender.state == .on
         updateCooldownAvailability()
+    }
+
+    /// No `onChange()` either: this is read at the moment of a click and at the
+    /// moment of a wake, never held by anything already counting down.
+    @objc private func remoteSessionsToggled(_ sender: NSButton) {
+        preferences.protectRemoteSessions = sender.state == .on
     }
 
     @objc private func cooldownChanged(_ sender: NSControl) {

@@ -18,7 +18,7 @@ it means when it doesn't.
 make test
 ```
 
-**Expect:** 103 tests, all passing. This much is confirmed — it compiles and the
+**Expect:** 117 tests, all passing. This much is confirmed — it compiles and the
 suite is green on an Apple Silicon Mac, so the IOKit bridging in
 `WakeReason.swift` and the `NSGridView` row indices in
 `PreferencesWindowController.swift` are past the compiler at least.
@@ -144,6 +144,42 @@ over from the interrupted one.
 
 ---
 
+## 3f. Remote logins are not slept on
+
+**Keep remote logins connected** is on by default. Confirm it is checked.
+
+The detection half is confirmed working: on an Apple Silicon Mac with one SSH
+session open, `SystemRemoteSessionMonitor` returned exactly that session and
+its address, and ignored the console and four local ttys. What has *not* been
+observed is either behaviour it drives — both need a second machine.
+
+From another machine, `ssh` into this one and leave the session sitting there.
+
+| Step | Expect |
+|---|---|
+| Click the moon locally | An alert naming the address you connected from, with **Sleep Anyway** and **Cancel** |
+| Press Return | Cancels — Return is deliberately bound to Cancel, not to sleeping |
+| Click **Cancel** | No countdown starts at all |
+| Click the moon, then **Sleep Anyway** | Normal countdown, normal sleep |
+| Uncheck the preference, click the moon | No alert; sleeps as it did before |
+
+Then the silent half, which is the one that matters at 3am. Re-check the
+preference, turn on **Sleep again after an accidental wake** with a 15-second
+cooldown, `pmset sleepnow`, wake with a key, and **do not touch anything** —
+but keep the SSH session open and type something in it every few seconds.
+
+**Expect:** no countdown, ever. Without this feature the Mac would sleep after
+15 seconds and drop you, because typing over SSH is invisible to the input
+monitor by design.
+
+Disconnect the SSH session and repeat: the countdown should now appear as
+normal, since nobody is out there any more.
+
+> Screen sharing allocates no terminal, so neither source sees it. A screen
+> sharing session will still be slept on — a known gap, not a bug to report.
+
+---
+
 ## 4. The two sleep routes
 
 This is the part that decides whether the App Store is open to you. The default
@@ -231,6 +267,12 @@ an Apple event, and never asks the user for anything.
   prompt, every sleep — is hand-verified only.
 - The wake-reason strings are matched to wordings I know rather than to your
   hardware — step 3d closes that.
+- Remote-login detection is confirmed against a live SSH session; the alert it
+  raises and the stand-down it triggers are not, since both need a second
+  machine to log in from. Section 3f is that test.
+- Screen sharing is not covered by the remote-login check, and its synthetic
+  cursor movement is invisible to the input monitor too — so a screen sharing
+  session can still be slept on. It needs a different signal.
 - The 1.5-second grace at the start of a watch is my choice, not your spec: the
   events that did the waking arrive around the notification, and without it the
   watch would abort on its own trigger. If your Mac's knocks produce a longer

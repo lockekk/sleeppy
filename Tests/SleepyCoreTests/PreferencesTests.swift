@@ -67,6 +67,20 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(preferences.wakeCooldownSeconds, WakeWatcher.Config.default.cooldown)
     }
 
+    /// On by default, unlike the wake watch: this one only ever stops a sleep,
+    /// and the cost of it being wrong is a dialog rather than a lost session.
+    func testRemoteSessionsAreProtectedByDefault() {
+        XCTAssertTrue(preferences.protectRemoteSessions)
+        XCTAssertTrue(preferences.wakeConfig.protectsRemoteSessions)
+    }
+
+    func testRoundTripsTheRemoteSessionSetting() {
+        preferences.protectRemoteSessions = false
+        let reloaded = Preferences(defaults: defaults)
+        XCTAssertFalse(reloaded.protectRemoteSessions)
+        XCTAssertFalse(reloaded.wakeConfig.protectsRemoteSessions)
+    }
+
     func testSleepMethodDefaultsToAutoAndRoundTrips() {
         XCTAssertEqual(preferences.sleepMethod, .auto)
 

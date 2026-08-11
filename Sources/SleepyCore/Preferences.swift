@@ -11,6 +11,7 @@ public final class Preferences {
         public static let quietSeconds = "quietSeconds"
         public static let autoSleepAfterWake = "autoSleepAfterWake"
         public static let wakeCooldownSeconds = "wakeCooldownSeconds"
+        public static let protectRemoteSessions = "protectRemoteSessions"
         public static let sleepMethod = "sleepMethod"
     }
 
@@ -29,6 +30,7 @@ public final class Preferences {
             Key.quietSeconds: SleepCoordinator.Config.default.quiet,
             Key.autoSleepAfterWake: WakeWatcher.Config.default.isEnabled,
             Key.wakeCooldownSeconds: WakeWatcher.Config.default.cooldown,
+            Key.protectRemoteSessions: WakeWatcher.Config.default.protectsRemoteSessions,
             Key.sleepMethod: SleepMethod.default.rawValue,
         ])
     }
@@ -80,6 +82,14 @@ public final class Preferences {
         }
     }
 
+    /// Guards both routes to sleep: a click asks first, and an automatic sleep
+    /// after an accidental wake stands down without asking, there being nobody
+    /// at the machine to ask.
+    public var protectRemoteSessions: Bool {
+        get { defaults.bool(forKey: Key.protectRemoteSessions) }
+        set { defaults.set(newValue, forKey: Key.protectRemoteSessions) }
+    }
+
     /// Deliberately not in the Preferences window: a way to test both routes on
     /// one build, not a choice to put in front of users. Anything unrecognised
     /// falls back to `.auto` rather than leaving the app unable to sleep.
@@ -96,7 +106,9 @@ public final class Preferences {
     }
 
     public var wakeConfig: WakeWatcher.Config {
-        WakeWatcher.Config(isEnabled: autoSleepAfterWake, cooldown: wakeCooldownSeconds)
+        WakeWatcher.Config(isEnabled: autoSleepAfterWake,
+                           cooldown: wakeCooldownSeconds,
+                           protectsRemoteSessions: protectRemoteSessions)
     }
 
     /// NaN compares false against every bound, so an unparseable stored value

@@ -21,13 +21,26 @@ public final class WakeWatcher {
         public var isEnabled: Bool
         /// How long the machine has to sit untouched before it goes back.
         public var cooldown: TimeInterval
+        /// Whether a live remote login calls the watch off.
+        ///
+        /// Somebody working over SSH touches no keyboard this Mac can see —
+        /// `InputActivityMonitoring` reads hardware only, on purpose — so
+        /// without this the watch reads a machine in active use as an
+        /// abandoned one and sleeps on them mid-command.
+        public var protectsRemoteSessions: Bool
 
-        public init(isEnabled: Bool, cooldown: TimeInterval) {
+        public init(
+            isEnabled: Bool,
+            cooldown: TimeInterval,
+            protectsRemoteSessions: Bool = true
+        ) {
             self.isEnabled = isEnabled
             self.cooldown = cooldown
+            self.protectsRemoteSessions = protectsRemoteSessions
         }
 
-        public static let `default` = Config(isEnabled: false, cooldown: 120)
+        public static let `default` = Config(
+            isEnabled: false, cooldown: 120, protectsRemoteSessions: true)
     }
 
     /// The events that did the waking land around the notification rather than
@@ -40,13 +53,17 @@ public final class WakeWatcher {
     private let configProvider: () -> Config
     private let reasonReader: WakeReasonReading
     private let input: InputActivityMonitoring
+    private let remote: RemoteSessionDetecting
     private let tickInterval: TimeInterval
     private let now: () -> TimeInterval
 
     private var timer: Timer?
-    /// Both nil unless a watch is running.
+    /// All nil unless a watch is running. The config is the snapshot taken at
+    /// wake, so a preference edited mid-watch cannot move the rules underneath
+    /// a sequence already running.
     private var startedAt: TimeInterval?
     private var cooldownEnd: TimeInterval?
+    private var activeConfig: Config?
 
     /// The cooldown ran out untouched: put the machine back to sleep.
     public var onSleepRequested: (() -> Void)?
@@ -57,6 +74,7 @@ public final class WakeWatcher {
         configProvider: @escaping () -> Config,
         reasonReader: WakeReasonReading = IOKitWakeReasonReader(),
         input: InputActivityMonitoring = SystemInputActivityMonitor(),
+        remote: RemoteSessionDetecting = SystemRemoteSessionMonitor(),
         // A cooldown is measured in minutes, so a second of resolution is
         // plenty — and a machine everybody has left alone should not be woken
         // ten times a second to be asked about it.
@@ -68,6 +86,7 @@ public final class WakeWatcher {
         self.configProvider = configProvider
         self.reasonReader = reasonReader
         self.input = input
+        self.remote = remote
         self.tickInterval = tickInterval
         self.now = now
     }
@@ -96,8 +115,14 @@ public final class WakeWatcher {
         lastWakeReason = reason
 
         guard config.isEnabled, config.cooldown > 0, reason.mayBeAccidental else { return }
+        // Somebody is already working from elsewhere. This Mac is in use,
+        // whatever the desk it sits on looks like, so there is nothing here to
+        // watch for — start no watch at all rather than one that would only be
+        // called off a second later.
+        if config.protectsRemoteSessions, !remote.activeRemoteSessions().isEmpty { return }
 
         let start = now()
+        activeConfig = config
         startedAt = start
         cooldownEnd = start + config.cooldown
         publish()
@@ -130,6 +155,16 @@ public final class WakeWatcher {
             return
         }
 
+        // Asked every tick and not only at wake: a session that connects during
+        // the cooldown is somebody arriving, and cutting them off is the exact
+        // thing this is here to avoid. The cost is one IOKit read a second,
+        // against the sixteen event-source reads the line above already makes.
+        if activeConfig?.protectsRemoteSessions == true,
+           !remote.activeRemoteSessions().isEmpty {
+            stopWatching()
+            return
+        }
+
         guard timestamp >= cooldownEnd else {
             publish()
             return
@@ -158,6 +193,7 @@ public final class WakeWatcher {
         let wasWatching = isWatching
         startedAt = nil
         cooldownEnd = nil
+        activeConfig = nil
         if wasWatching { publish() }
     }
 

@@ -7,6 +7,7 @@ final class WakeWatcherTests: XCTestCase {
     private var clock: TimeInterval = 100
     private var input: FakeInput!
     private var reader: FakeWakeReasonReader!
+    private var remote: FakeRemoteSessions!
     private var config = WakeWatcher.Config(isEnabled: true, cooldown: 120)
     private var sleepRequests = 0
 
@@ -20,6 +21,9 @@ final class WakeWatcherTests: XCTestCase {
         // The wake itself: something was touched at the moment the Mac woke.
         input.lastInputAt = 100
         reader = FakeWakeReasonReader()
+        // Nobody logged in from anywhere, which is the ordinary case every
+        // other test in this file assumes.
+        remote = FakeRemoteSessions()
     }
 
     private func makeWatcher() -> WakeWatcher {
@@ -27,6 +31,7 @@ final class WakeWatcherTests: XCTestCase {
             configProvider: { [unowned self] in self.config },
             reasonReader: reader,
             input: input,
+            remote: remote,
             tickInterval: 1,
             now: { [unowned self] in self.clock }
         )
@@ -149,6 +154,73 @@ final class WakeWatcherTests: XCTestCase {
         XCTAssertEqual(sleepRequests, 0)
     }
 
+    // MARK: - Somebody logged in from elsewhere
+
+    /// The hazard this exists for: an SSH session touches no keyboard the input
+    /// monitor can see, so a machine in active use looks exactly like an
+    /// abandoned one. Sleeping would cut them off mid-command.
+    func testDoesNotWatchWhenSomebodyIsAlreadyLoggedInRemotely() {
+        remote.connect()
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        XCTAssertFalse(watcher.isWatching, "somebody is working from elsewhere")
+        run(watcher, seconds: 600)
+        XCTAssertEqual(sleepRequests, 0)
+    }
+
+    /// Checked every tick, not just at wake — connecting during the cooldown is
+    /// somebody arriving, and they are as much a person as one at the desk.
+    func testStandsDownWhenARemoteSessionConnectsDuringTheCooldown() {
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 30)
+        XCTAssertTrue(watcher.isWatching)
+
+        remote.connect()
+        run(watcher, seconds: 1)
+        XCTAssertFalse(watcher.isWatching)
+
+        run(watcher, seconds: 600)
+        XCTAssertEqual(sleepRequests, 0)
+    }
+
+    /// A session that drops during the cooldown takes its protection with it —
+    /// nobody is out there any more, so the watch runs to its end.
+    func testASessionThatDisconnectsAgainDoesNotHoldTheWatchOff() {
+        remote.connect()
+        let watcher = makeWatcher()
+        remote.disconnect()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 1)
+    }
+
+    func testSleepsAnywayWhenTheProtectionIsTurnedOff() {
+        config.protectsRemoteSessions = false
+        remote.connect()
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        XCTAssertTrue(watcher.isWatching, "the user asked for this")
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 1)
+    }
+
+    /// The setting is snapshotted at wake like the cooldown is, so turning the
+    /// protection off cannot strand a watch that started under it.
+    func testTheSettingIsReadAtWakeTime() {
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        config.protectsRemoteSessions = false
+        remote.connect()
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 0, "this watch began under the old setting")
+    }
+
     // MARK: - Ending the watch some other way
 
     /// Whoever put the machine to sleep, that was the goal. The watch just ends.
@@ -250,4 +322,18 @@ private final class FakeInput: InputActivityMonitoring {
 private final class FakeWakeReasonReader: WakeReasonReading {
     var reason: WakeReason = .hid
     func wakeReason() -> WakeReason { reason }
+}
+
+/// Somebody logging in and out from elsewhere, without needing a second machine
+/// to log in from.
+private final class FakeRemoteSessions: RemoteSessionDetecting {
+    var sessions: [RemoteSession] = []
+
+    func activeRemoteSessions() -> [RemoteSession] { sessions }
+
+    func connect(from host: String = "100.73.115.106") {
+        sessions = [RemoteSession(host: host)]
+    }
+
+    func disconnect() { sessions = [] }
 }
