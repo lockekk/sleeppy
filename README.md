@@ -177,6 +177,10 @@ history is separate, and `defaults write com.sleepy.app …` won't reach it.
 
 ## Development
 
+`./run_task.sh` wraps all of this in a menu — builds with options, the sandboxed
+build, switching the sleep route, and the wake-reason probe. Run it bare for the
+menu, or name a task: `./run_task.sh sandbox`, `./run_task.sh 2f`.
+
 [docs/VERIFYING.md](docs/VERIFYING.md) is the checklist for testing a change on
 a real Mac — the sleep sequence, the wake watch, and the two sleep routes.
 

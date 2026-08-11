@@ -1,0 +1,383 @@
+#!/bin/bash
+#
+# Sleepy Build & Task Runner
+#
+#     ./run_task.sh              # interactive menu
+#     ./run_task.sh test         # or by number: ./run_task.sh 1
+#     ./run_task.sh sandbox      # the build that answers the App Store question
+#
+# Build options, as environment variables:
+#
+#     ARCHS="arm64"                                  host-only build, much faster
+#     ENTITLEMENTS=Resources/SleepyMAS.entitlements  sign with these entitlements
+#     VERSION=1.1.0                                  override the VERSION file
+#
+# Most tasks need macOS. `clean` and `verify` work anywhere, so the repo stays
+# usable from a Linux checkout.
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$REPO_ROOT" || exit 1
+
+APP_NAME="Sleepy"
+BUNDLE_ID="com.sleepy.app"
+APP_BUNDLE="build/${APP_NAME}.app"
+SANDBOX_ENTITLEMENTS="Resources/SleepyMAS.entitlements"
+# `defaults` takes a domain or a path without the .plist suffix. A sandboxed
+# build reads this one instead of the normal domain, which is the single most
+# confusing thing about testing one.
+CONTAINER_DOMAIN="$HOME/Library/Containers/${BUNDLE_ID}/Data/Library/Preferences/${BUNDLE_ID}"
+
+# ------------------------------------------------------------------ guards ---
+
+require_macos() {
+    if [ "$(uname -s)" != "Darwin" ]; then
+        echo "This task needs macOS — Sleepy is an AppKit app and the package"
+        echo "declares .macOS(.v13), so it cannot even compile elsewhere."
+        return 1
+    fi
+    if ! command -v swift >/dev/null 2>&1; then
+        echo "swift not found. Install Xcode (15+) or the command line tools."
+        return 1
+    fi
+    return 0
+}
+
+# Two copies means two moons in the menu bar and two countdowns racing each
+# other, which reads as the app being broken. Always clear the way first.
+stop_running_app() {
+    if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+        echo "Quitting the running $APP_NAME…"
+        pkill -x "$APP_NAME"
+        # cfprefsd writes a quitting app's defaults back out; give it a moment
+        # so a preference set right after this is not overwritten.
+        sleep 1
+    fi
+}
+
+# ------------------------------------------------------------------ timing ---
+
+format_duration() {
+    local elapsed="$1"
+    local minutes=$((elapsed / 60))
+    local seconds=$((elapsed % 60))
+    printf "%dm %02ds" "$minutes" "$seconds"
+}
+
+is_timed_input() {
+    case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in
+        1|"test"|\
+        2|"run"|2f|"run-fast"|\
+        3|"build"|3f|"build-fast"|\
+        4|"sandbox"|\
+        8|"dmg")
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+run_timed_task() {
+    local input="$1"
+    if ! is_timed_input "$input"; then
+        process_input "$@"
+        return $?
+    fi
+
+    local start_time=$SECONDS
+    process_input "$@"
+    local status=$?
+    local elapsed=$((SECONDS - start_time))
+
+    printf "Task time: "
+    format_duration "$elapsed"
+    printf "\n"
+    return "$status"
+}
+
+# ------------------------------------------------------------------- build ---
+
+build_app() {
+    local label="$1"
+    echo "--- BUILDING ${label} ---"
+    [ -n "${ARCHS:-}" ] && echo "    architectures: $ARCHS"
+    [ -n "${ENTITLEMENTS:-}" ] && echo "    entitlements:  $ENTITLEMENTS"
+    ./scripts/build_app.sh || return 1
+}
+
+launch_app() {
+    stop_running_app
+    echo "Launching — look for the moon in the menu bar, there is no Dock icon."
+    open "$APP_BUNDLE"
+}
+
+# What a bundle actually got signed with, which is the only thing that settles
+# whether a "sandboxed build" really is one.
+show_entitlements() {
+    if [ ! -d "$APP_BUNDLE" ]; then
+        echo "  (no bundle at $APP_BUNDLE)"
+        return
+    fi
+    local dump
+    dump="$(codesign -d --entitlements - "$APP_BUNDLE" 2>&1)"
+    if echo "$dump" | grep -q "app-sandbox"; then
+        echo "  sandboxed: YES"
+    else
+        echo "  sandboxed: no"
+    fi
+    echo "$dump" | grep -oE "com\.apple\.security\.[a-z.-]+" | sort -u | sed 's/^/    /'
+}
+
+read_default() {
+    local domain="$1" key="$2"
+    defaults read "$domain" "$key" 2>/dev/null || echo "(unset)"
+}
+
+# --------------------------------------------------------------- sub-tasks ---
+
+choose_sleep_method() {
+    echo "Which route should Sleepy use to sleep the Mac?"
+    echo "  1) auto        pmset, falling back to Apple events (the default)"
+    echo "  2) pmset       pmset only — fails in a sandboxed build, which is the test"
+    echo "  3) applescript Apple events only — consent prompt, even outside the sandbox"
+    local choice method
+    read -p "Select (1-3, or Enter to cancel): " choice
+    case "$choice" in
+        1) method="auto" ;;
+        2) method="pmset" ;;
+        3) method="applescript" ;;
+        *) echo "Cancelled."; return 0 ;;
+    esac
+
+    # Read at launch, and cfprefsd would otherwise flush the old value back over
+    # this one when the app quits.
+    stop_running_app
+
+    defaults write "$BUNDLE_ID" sleepMethod "$method"
+    echo "Set sleepMethod = $method  (normal build)"
+
+    if [ -f "${CONTAINER_DOMAIN}.plist" ]; then
+        defaults write "$CONTAINER_DOMAIN" sleepMethod "$method"
+        echo "Set sleepMethod = $method  (sandboxed build's container)"
+    fi
+
+    local relaunch
+    read -p "Relaunch $APP_NAME now? [y/N] " relaunch
+    case "$relaunch" in
+        y|Y) [ -d "$APP_BUNDLE" ] && open "$APP_BUNDLE" || echo "No bundle yet — build first." ;;
+    esac
+}
+
+# The wake reason is two undocumented strings that differ between Macs. This is
+# the evidence for whether the classifier in WakeReason.swift matches yours.
+probe_wake_reason() {
+    echo "--- WAKE REASON (run this right after a wake) ---"
+    echo ""
+    echo "IOPMrootDomain — what the app itself reads:"
+    ioreg -n IOPMrootDomain -r -d 1 | grep -iE "wake" | sed 's/^ */  /'
+    echo ""
+    echo "Power log — the same thing, with timestamps:"
+    pmset -g log | grep -iE "wake from|due to" | tail -20 | sed 's/^/  /'
+    echo ""
+    echo "A HID wake should show 'Wake Type' of HID Activity; a lid or power"
+    echo "button wake should name it in 'Wake Reason'. If they don't, the"
+    echo "matcher in Sources/SleepyCore/WakeReason.swift needs your wording."
+}
+
+show_state() {
+    echo "--- STATE ---"
+    echo ""
+    echo "Repo:"
+    echo "  version:  $(cat VERSION 2>/dev/null || echo '(no VERSION file)')"
+    echo "  branch:   $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '(not a git checkout)')"
+    echo ""
+
+    if [ "$(uname -s)" != "Darwin" ]; then
+        echo "(not macOS — nothing else to report)"
+        return 0
+    fi
+
+    echo "Bundle ($APP_BUNDLE):"
+    if [ -d "$APP_BUNDLE" ]; then
+        echo "  built:    $(date -r "$APP_BUNDLE" '+%Y-%m-%d %H:%M')"
+        echo "  arches:   $(lipo -archs "$APP_BUNDLE/Contents/MacOS/$APP_NAME" 2>/dev/null)"
+        show_entitlements
+    else
+        echo "  (not built)"
+    fi
+    echo ""
+
+    echo "Preferences (normal build):"
+    echo "  sleepMethod:         $(read_default "$BUNDLE_ID" sleepMethod)"
+    echo "  autoSleepAfterWake:  $(read_default "$BUNDLE_ID" autoSleepAfterWake)"
+    echo "  wakeCooldownSeconds: $(read_default "$BUNDLE_ID" wakeCooldownSeconds)"
+
+    if [ -f "${CONTAINER_DOMAIN}.plist" ]; then
+        echo ""
+        echo "Preferences (sandboxed build's container — separate on purpose):"
+        echo "  sleepMethod:         $(read_default "$CONTAINER_DOMAIN" sleepMethod)"
+        echo "  autoSleepAfterWake:  $(read_default "$CONTAINER_DOMAIN" autoSleepAfterWake)"
+    fi
+    echo ""
+
+    if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+        echo "Running:  yes (pid $(pgrep -x "$APP_NAME" | tr '\n' ' '))"
+    else
+        echo "Running:  no"
+    fi
+}
+
+# ---------------------------------------------------------------- dispatch ---
+
+process_input() {
+    local input_lower
+    input_lower=$(echo "$1" | tr '[:upper:]' '[:lower:]')
+
+    case "$input_lower" in
+        1|"test")
+            require_macos || return 0
+            echo "--- RUNNING TEST SUITE ---"
+            swift test || { echo "Tests failed."; return 0; }
+            ;;
+
+        2|"run")
+            require_macos || return 0
+            build_app "UNIVERSAL" || return 0
+            launch_app
+            ;;
+
+        2f|"run-fast")
+            require_macos || return 0
+            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 0
+            launch_app
+            ;;
+
+        3|"build")
+            require_macos || return 0
+            build_app "UNIVERSAL" || return 0
+            ;;
+
+        3f|"build-fast")
+            require_macos || return 0
+            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 0
+            ;;
+
+        4|"sandbox")
+            require_macos || return 0
+            if [ ! -f "$SANDBOX_ENTITLEMENTS" ]; then
+                echo "Missing $SANDBOX_ENTITLEMENTS"
+                return 0
+            fi
+            ENTITLEMENTS="$SANDBOX_ENTITLEMENTS" ARCHS="${ARCHS:-$(uname -m)}" \
+                build_app "SANDBOXED (App Store conditions)" || return 0
+            echo ""
+            show_entitlements
+            echo ""
+            echo "This build reads its preferences from its own container, not"
+            echo "from '$BUNDLE_ID'. Its history starts empty; that is expected."
+            echo "Set its sleep route with task 5, then click the moon:"
+            echo "  pmset       -> if it sleeps, the sandbox does not block pmset"
+            echo "  applescript -> expect a consent prompt, then sleep"
+            echo "  auto        -> what a shipped build would do"
+            echo ""
+            local launch
+            read -p "Launch it now? [y/N] " launch
+            case "$launch" in y|Y) launch_app ;; esac
+            ;;
+
+        5|"method"|"sleep-method")
+            require_macos || return 0
+            choose_sleep_method
+            ;;
+
+        6|"probe"|"wake")
+            require_macos || return 0
+            probe_wake_reason
+            ;;
+
+        7|"state"|"status")
+            show_state
+            ;;
+
+        8|"dmg"|"release")
+            require_macos || return 0
+            echo "--- SIGNED + NOTARIZED DMG ---"
+            echo "Needs a Developer ID cert and a notarytool profile; see README."
+            ./scripts/deploy_macos.sh || return 0
+            ;;
+
+        9|"icon")
+            require_macos || return 0
+            echo "--- REGENERATING AppIcon.icns ---"
+            swift scripts/make_icon.swift . || return 0
+            ;;
+
+        10|"clean")
+            echo "--- CLEANING ---"
+            rm -rf .build build
+            echo "Removed .build and build."
+            ;;
+
+        11|"reset-automation"|"tcc")
+            require_macos || return 0
+            echo "--- RESETTING AUTOMATION CONSENT ---"
+            echo "The next Apple event sleep will ask for permission again."
+            tccutil reset AppleEvents "$BUNDLE_ID"
+            ;;
+
+        12|"verify"|"checklist")
+            if [ -f docs/VERIFYING.md ]; then
+                "${PAGER:-less}" docs/VERIFYING.md
+            else
+                echo "docs/VERIFYING.md is missing."
+            fi
+            ;;
+
+        q|"quit"|"exit")
+            echo "Exiting..."
+            return 1
+            ;;
+
+        *)
+            echo "Invalid selection: $1"
+            ;;
+    esac
+    return 0
+}
+
+# ------------------------------------------------------------------- entry ---
+
+if [ "$#" -gt 0 ]; then
+    run_timed_task "$@"
+    exit $?
+fi
+
+while true; do
+    echo ""
+    echo "=================================================="
+    echo "          Sleepy Build & Task Runner              "
+    echo "=================================================="
+    echo "  1)  Test (swift test)"
+    echo "  2)  Build & Run (universal)"
+    echo "  2f) Build & Run (host arch only, faster)"
+    echo "  3)  Build only (universal)"
+    echo "  3f) Build only (host arch only, faster)"
+    echo "  4)  Sandboxed build (App Store conditions)"
+    echo "  5)  Sleep route (auto / pmset / applescript)"
+    echo "  6)  Probe wake reason (run right after a wake)"
+    echo "  7)  State (bundle, entitlements, preferences)"
+    echo "  8)  DMG (signed + notarized)"
+    echo "  9)  Regenerate icon"
+    echo "  10) Clean"
+    echo "  11) Reset Automation consent"
+    echo "  12) Verification checklist"
+    echo "  q)  Quit"
+    echo ""
+    read -p "Select a task (1-12 or q): " input
+
+    run_timed_task "$input"
+    if [ $? -ne 0 ]; then
+        break
+    fi
+done
