@@ -293,4 +293,5 @@ spctl -a -vv build/Sleepy.app
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+None. This is a private project: all rights reserved, no permission granted to
+use, copy, modify or distribute it.
