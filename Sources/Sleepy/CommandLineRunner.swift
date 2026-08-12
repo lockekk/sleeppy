@@ -271,8 +271,11 @@ enum CommandLineRunner {
 private final class RecordingSleeper: SystemSleeping {
     private(set) var didSleep = false
 
-    func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+    func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         didSleep = true
-        completion(.success(()))
+        // Nothing reads this — a rehearsal passes `history: nil`, so no record
+        // is written. It reports the route a real run would have reached first
+        // anyway, so the fake never claims to be a rung it is standing in for.
+        completion(.success(.powerManagement))
     }
 }

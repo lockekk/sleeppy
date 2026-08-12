@@ -16,12 +16,36 @@ public struct SleepRecord: Codable, Equatable {
     /// How many times the mouse moved during that wait, each one restarting
     /// the full stillness window.
     public let restarts: Int
+    /// Which route actually slept the Mac.
+    ///
+    /// Optional because records written before this was tracked cannot answer,
+    /// and old history has to keep decoding — `nil` reads as "not recorded",
+    /// which is the truth about them. Recovering the route for those means
+    /// matching `pmset -g log` on the requesting PID by hand.
+    public let route: SleepRoute?
 
-    public init(date: Date, total: TimeInterval, settling: TimeInterval, restarts: Int) {
+    public init(
+        date: Date,
+        total: TimeInterval,
+        settling: TimeInterval,
+        restarts: Int,
+        route: SleepRoute? = nil
+    ) {
         self.date = date
         self.total = total
         self.settling = settling
         self.restarts = restarts
+        self.route = route
+    }
+
+    /// The same record with the route filled in.
+    ///
+    /// The measurement is complete at the moment sleep is requested, but the
+    /// route is only known when that request comes back, so the record is built
+    /// first and stamped on success.
+    public func recording(_ route: SleepRoute) -> SleepRecord {
+        SleepRecord(date: date, total: total, settling: settling,
+                    restarts: restarts, route: route)
     }
 }
 

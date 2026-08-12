@@ -2,10 +2,23 @@ import Foundation
 import IOKit
 import IOKit.pwr_mgt
 
+/// Which route actually slept the Mac.
+///
+/// Distinct from `SleepMethod`, which is the *preference* and can be `auto`.
+/// `auto` is exactly the case where the configured value answers nothing, so a
+/// successful sleep reports the rung that did the work rather than the setting
+/// that chose it. Raw values match `SleepMethod`'s so the two read alike.
+public enum SleepRoute: String, Codable, Equatable {
+    case powerManagement = "iokit"
+    case pmset
+    case appleScript = "applescript"
+}
+
 public protocol SystemSleeping {
     /// Requests system sleep. `completion` reports whether the request was
-    /// accepted, on an unspecified queue.
-    func sleepNow(completion: @escaping (Result<Void, Error>) -> Void)
+    /// accepted — and if it was, which route accepted it — on an unspecified
+    /// queue.
+    func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void)
 }
 
 public enum SleepError: LocalizedError {
@@ -65,7 +78,7 @@ public enum SleepError: LocalizedError {
 public struct PowerManagementSleeper: SystemSleeping {
     public init() {}
 
-    public func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+    public func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         // Off the main thread on principle, like the others: the call returns
         // once the request is accepted, but that is the power manager's promise
         // rather than ours to rely on.
@@ -79,7 +92,7 @@ public struct PowerManagementSleeper: SystemSleeping {
 
             let result = IOPMSleepSystem(connection)
             if result == kIOReturnSuccess {
-                completion(.success(()))
+                completion(.success(.powerManagement))
             } else {
                 completion(.failure(SleepError.powerManagementFailed(code: result)))
             }
@@ -101,7 +114,7 @@ public struct PMSetSleeper: SystemSleeping {
 
     public init() {}
 
-    public func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+    public func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.pmsetPath)
         process.arguments = ["sleepnow"]
@@ -120,7 +133,7 @@ public struct PMSetSleeper: SystemSleeping {
                 let stderrData = errorPipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
                 if process.terminationStatus == 0 {
-                    completion(.success(()))
+                    completion(.success(.pmset))
                 } else {
                     completion(.failure(SleepError.commandFailed(
                         status: process.terminationStatus,

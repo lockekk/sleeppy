@@ -25,7 +25,7 @@ public struct AppleScriptSleeper: SystemSleeping {
 
     public init() {}
 
-    public func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+    public func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         // Off the main thread because the first call blocks on the consent
         // dialog. NSAppleScript is not thread-safe, but one instance created
         // and run on the same thread — as here — is fine.
@@ -40,7 +40,7 @@ public struct AppleScriptSleeper: SystemSleeping {
             script.executeAndReturnError(&errorInfo)
 
             guard let errorInfo else {
-                completion(.success(()))
+                completion(.success(.appleScript))
                 return
             }
 
@@ -66,11 +66,13 @@ public struct FallbackSleeper: SystemSleeping {
         self.fallback = fallback
     }
 
-    public func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+    public func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         primary.sleepNow { result in
             switch result {
-            case .success:
-                completion(.success(()))
+            case let .success(route):
+                // The winner's own route, not this wrapper's — which is the
+                // whole point when `auto` nests two of these.
+                completion(.success(route))
             case .failure:
                 // The first error is dropped on purpose. When the primary is
                 // simply unreachable that is not news, and when both fail it is

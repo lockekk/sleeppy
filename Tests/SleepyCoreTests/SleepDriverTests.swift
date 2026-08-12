@@ -256,6 +256,37 @@ final class SleepDriverTests: XCTestCase {
         XCTAssertEqual(record.settling, 0)
     }
 
+    /// The whole reason the route is carried back through the completion: a
+    /// record has to say which rung slept the Mac, not which setting was
+    /// configured. `auto` is the case where those differ.
+    func testTheRecordKeepsTheRouteThatActuallySlept() {
+        let history = makeHistory()
+        let driver = makeDriver(history: history)
+        sleeper.result = .success(.pmset)
+
+        mouse.secondsSinceMoved = 60
+        driver.arm()
+        clock = 105
+        driver.tick()
+
+        XCTAssertEqual(history.last?.route, .pmset)
+    }
+
+    /// A record that predates the route being tracked still has to load. Its
+    /// route reads as nil — "not recorded" — rather than defaulting to a route
+    /// it may never have taken.
+    func testAnOlderRecordWithNoRouteStillDecodes() throws {
+        let json = Data("""
+        [{"date":808205900.989331,"total":10.0,"settling":0,"restarts":0}]
+        """.utf8)
+
+        let records = try JSONDecoder().decode([SleepRecord].self, from: json)
+
+        XCTAssertEqual(records.count, 1)
+        XCTAssertNil(records[0].route)
+        XCTAssertEqual(records[0].total, 10, accuracy: 0.001)
+    }
+
     func testSettlingTimeExcludesAPauseTakenDuringIt() {
         let history = makeHistory()
         let driver = makeDriver(history: history)
@@ -499,9 +530,9 @@ private final class FakeMouse: MouseActivityMonitoring {
 
 private final class RecordingSleeper: SystemSleeping {
     private(set) var callCount = 0
-    var result: Result<Void, Error> = .success(())
+    var result: Result<SleepRoute, Error> = .success(.powerManagement)
 
-    func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+    func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         callCount += 1
         completion(result)
     }

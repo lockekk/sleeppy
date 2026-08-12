@@ -226,11 +226,11 @@ public final class SleepDriver {
         }
     }
 
-    private func finish(_ result: Result<Void, Error>) {
+    private func finish(_ result: Result<SleepRoute, Error>) {
         // Logged only on success. pmset returns as soon as the request is
         // accepted, so this still runs before the screen goes dark.
-        if case .success = result, let record = pendingRecord {
-            history?.append(record)
+        if case let .success(route) = result, let record = pendingRecord {
+            history?.append(record.recording(route))
             onHistoryChange?()
         }
 

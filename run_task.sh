@@ -122,7 +122,7 @@ build_app() {
 
 launch_app() {
     stop_running_app
-    echo "Launching — look for the moon in the menu bar, there is no Dock icon."
+    echo "Launching…"
     open "$APP_BUNDLE"
 }
 
@@ -317,18 +317,7 @@ process_input() {
                 build_app "SANDBOXED (App Store conditions)" || return 1
             echo ""
             show_entitlements
-            echo ""
-            echo "This build reads its preferences from its own container, not"
-            echo "from '$BUNDLE_ID'. Its history starts empty; that is expected."
-            echo "Set its sleep route with task 5, then click the moon:"
-            echo "  iokit       -> the one that matters; expect a sleep, no prompt"
-            echo "  auto        -> what a store build would do; a consent prompt"
-            echo "                 here means iokit failed and fell through"
-            echo "See docs/APP_STORE.md for what has already been measured."
-            echo ""
-            local launch
-            read -p "Launch it now? [y/N] " launch
-            case "$launch" in y|Y) launch_app ;; esac
+            launch_app
             ;;
 
         5|"method"|"sleep-method")

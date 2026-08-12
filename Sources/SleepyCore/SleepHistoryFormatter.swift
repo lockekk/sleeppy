@@ -73,16 +73,26 @@ public struct SleepHistoryFormatter {
         return "Last sleep: \(duration(record.total)) · \(relative(record.date, now: now))"
     }
 
-    /// One row per sleep: "19:24 — 7.3s (2.3s settling, 1 restart)".
+    /// One row per sleep: "19:24 — 7.3s (2.3s settling, 1 restart) · iokit".
+    ///
+    /// The route is left off when the record predates it being tracked, rather
+    /// than guessed at or shown as "unknown" — an older row simply ends early.
     public func row(_ record: SleepRecord, now: Date) -> String {
         var line = "\(timestamp(record.date, now: now)) — \(duration(record.total))"
-        guard record.settling > 0.05 else { return line + " (mouse already still)" }
-
-        line += " (\(duration(record.settling)) settling"
-        if record.restarts > 0 {
-            line += ", \(record.restarts) restart\(record.restarts == 1 ? "" : "s")"
+        if record.settling > 0.05 {
+            line += " (\(duration(record.settling)) settling"
+            if record.restarts > 0 {
+                line += ", \(record.restarts) restart\(record.restarts == 1 ? "" : "s")"
+            }
+            line += ")"
+        } else {
+            line += " (mouse already still)"
         }
-        return line + ")"
+
+        if let route = record.route {
+            line += " · \(route.rawValue)"
+        }
+        return line
     }
 
     /// "4 sleeps · avg 8.1s · longest 14.2s".

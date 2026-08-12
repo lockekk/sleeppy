@@ -29,7 +29,7 @@ final class SleepMethodTests: XCTestCase {
         let fallback = RecordingSleeper()
         let sleeper = FallbackSleeper(primary: primary, fallback: fallback)
 
-        var results: [Result<Void, Error>] = []
+        var results: [Result<SleepRoute, Error>] = []
         sleeper.sleepNow { results.append($0) }
 
         XCTAssertEqual(primary.callCount, 1)
@@ -46,7 +46,7 @@ final class SleepMethodTests: XCTestCase {
         let fallback = RecordingSleeper()
         let sleeper = FallbackSleeper(primary: primary, fallback: fallback)
 
-        var results: [Result<Void, Error>] = []
+        var results: [Result<SleepRoute, Error>] = []
         sleeper.sleepNow { results.append($0) }
 
         XCTAssertEqual(fallback.callCount, 1)
@@ -101,7 +101,7 @@ final class SleepMethodTests: XCTestCase {
             fallback: FallbackSleeper(primary: pmset, fallback: appleScript)
         )
 
-        var results: [Result<Void, Error>] = []
+        var results: [Result<SleepRoute, Error>] = []
         sleeper.sleepNow { results.append($0) }
 
         XCTAssertEqual(iokit.callCount, 1)
@@ -109,6 +109,36 @@ final class SleepMethodTests: XCTestCase {
         XCTAssertEqual(appleScript.callCount, 1)
         XCTAssertEqual(results.count, 1)
         XCTAssertNoThrow(try results[0].get())
+    }
+
+    /// A chain reports the rung that worked, not the one wrapping it. Without
+    /// this the history of an `auto` build would be unable to tell the sandbox
+    /// result apart from a silent fall through to pmset.
+    func testTheChainReportsTheRouteOfTheRungThatSucceeded() {
+        let iokit = RecordingSleeper()
+        iokit.result = .failure(SleepError.powerManagementFailed(code: kIOReturnNotPrivileged))
+        let pmset = RecordingSleeper()
+        pmset.result = .success(.pmset)
+        let appleScript = RecordingSleeper()
+        appleScript.result = .success(.appleScript)
+        let sleeper = FallbackSleeper(
+            primary: iokit,
+            fallback: FallbackSleeper(primary: pmset, fallback: appleScript)
+        )
+
+        var route: SleepRoute?
+        sleeper.sleepNow { if case let .success(value) = $0 { route = value } }
+
+        XCTAssertEqual(route, .pmset)
+        XCTAssertEqual(appleScript.callCount, 0)
+    }
+
+    /// Real sleepers each report their own route, so the names in a history row
+    /// mean what the preference of the same name means.
+    func testRouteNamesMatchTheMethodNamesTheyCorrespondTo() {
+        XCTAssertEqual(SleepRoute.powerManagement.rawValue, SleepMethod.powerManagement.rawValue)
+        XCTAssertEqual(SleepRoute.pmset.rawValue, SleepMethod.pmset.rawValue)
+        XCTAssertEqual(SleepRoute.appleScript.rawValue, SleepMethod.appleScript.rawValue)
     }
 
     func testEachMethodIsCalledExactlyOnce() {
@@ -166,9 +196,9 @@ final class SleepMethodTests: XCTestCase {
 
 private final class RecordingSleeper: SystemSleeping {
     private(set) var callCount = 0
-    var result: Result<Void, Error> = .success(())
+    var result: Result<SleepRoute, Error> = .success(.powerManagement)
 
-    func sleepNow(completion: @escaping (Result<Void, Error>) -> Void) {
+    func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         callCount += 1
         completion(result)
     }
