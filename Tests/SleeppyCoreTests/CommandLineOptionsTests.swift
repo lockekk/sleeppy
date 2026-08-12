@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// The parser is the whole reason the CLI is testable: every decision about
 /// what an invocation means happens here, on plain strings, with no run loop
@@ -7,7 +7,7 @@ import XCTest
 final class CommandLineOptionsTests: XCTestCase {
     private let defaults = CommandLineDefaults(countdown: 5, quiet: 2, method: .auto)
 
-    private func parse(_ arguments: [String]) throws -> SleepyCommand {
+    private func parse(_ arguments: [String]) throws -> SleeppyCommand {
         try CommandLineParser.parse(arguments: arguments, defaults: defaults)
     }
 

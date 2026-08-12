@@ -26,7 +26,7 @@ public enum SleepError: LocalizedError {
     case appleEventFailed(code: Int, message: String)
     case powerManagementFailed(code: IOReturn)
 
-    /// The user said no to the consent prompt, or turned Sleepy off in Privacy
+    /// The user said no to the consent prompt, or turned Sleeppy off in Privacy
     /// & Security afterwards. Worth its own wording: the generic AppleScript
     /// message names neither the setting nor the way back.
     private static let notPermitted = -1743
@@ -41,8 +41,8 @@ public enum SleepError: LocalizedError {
 
         case let .appleEventFailed(code, message):
             if code == Self.notPermitted {
-                return "Sleepy isn’t allowed to control System Events. "
-                    + "Turn Sleepy on in System Settings ▸ Privacy & Security ▸ Automation."
+                return "Sleeppy isn’t allowed to control System Events. "
+                    + "Turn Sleeppy on in System Settings ▸ Privacy & Security ▸ Automation."
             }
             let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
             return detail.isEmpty
@@ -55,7 +55,7 @@ public enum SleepError: LocalizedError {
             // fast-user-switched-away session looks like.
             if code == kIOReturnNotPrivileged {
                 return "Power management refused the sleep request: "
-                    + "Sleepy is not running as the console user."
+                    + "Sleeppy is not running as the console user."
             }
             return "Power management refused the sleep request "
                 + "(IOReturn 0x\(String(format: "%08x", UInt32(bitPattern: code))))."

@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 final class SleepHistoryTests: XCTestCase {
     private var suiteName: String!
@@ -8,7 +8,7 @@ final class SleepHistoryTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        suiteName = "sleepy.history.tests.\(UUID().uuidString)"
+        suiteName = "sleeppy.history.tests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
         history = SleepHistory(defaults: defaults)
     }

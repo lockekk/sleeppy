@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// Drives `WakeWatcher.tick()` by hand against a fake clock, so a two-minute
 /// cooldown runs in microseconds and the Mac never actually goes anywhere.

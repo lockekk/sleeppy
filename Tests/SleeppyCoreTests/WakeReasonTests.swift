@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// The strings come from `ioreg -n IOPMrootDomain`, are undocumented, and vary
 /// by Mac and by macOS version. These are the wordings seen in the wild; the

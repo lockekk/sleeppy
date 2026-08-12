@@ -1,23 +1,42 @@
 #!/bin/bash
 #
-# Sleepy Build & Task Runner
+# Sleeppy Build & Task Runner
 #
 #     ./run_task.sh              # interactive menu
-#     ./run_task.sh test         # or by number: ./run_task.sh 1
-#     ./run_task.sh sandbox      # the store build — see docs/APP_STORE.md
+#     ./run_task.sh run          # or by number: ./run_task.sh 1
 #
-# Build options, as environment variables:
+# Shippable artifacts land in outputs/, named with the version:
 #
-#     ARCHS="arm64"                                  host-only build, much faster
-#     ENTITLEMENTS=Resources/SleepyMAS.entitlements  sign with these entitlements
-#     VERSION=1.1.0                                  override the VERSION file
+#     outputs/Sleeppy_1.0.0_macos_universal.dmg
+#     outputs/Sleeppy_1.0.0_macos_universal.pkg
 #
-# Most tasks need macOS. `clean` and `verify` work anywhere, so the repo stays
-# usable from a Linux checkout.
+# Five tasks: build it and run it here, build the two artifacts that leave this
+# machine, run the tests, and throw the scratch away. Everything else that used
+# to be a task was a one-liner wearing a number:
+#
+#     swift scripts/make_icon.swift .                  regenerate the icon
+#     less docs/VERIFYING.md                           the verification checklist
+#     tccutil reset AppleEvents com.lockekk.sleeppy    forget Automation consent
+#     defaults write com.lockekk.sleeppy sleepMethod iokit   force a sleep route
+#     build/Sleeppy.app/Contents/MacOS/Sleeppy probe   what the readers see
+#
+# Options, as environment variables:
+#
+#     SANDBOX=1     task 1 builds under App Store entitlements, still runnable
+#     ARCHS="..."   override the architectures a task picked for you
+#     VERSION=1.1.0 override the VERSION file
+#
+# Architectures are not a decision you have to make. Task 1 builds for this Mac
+# because that is the only machine it will ever run on; the DMG and the package
+# build universal because they go to machines this developer does not own.
+#
+# The environment is checked once per run, scoped to what you are about to do —
+# a build waits on nothing to do with certificates, and a signing task refuses
+# early rather than failing twenty minutes later at upload.
 #
 # Given a task name, the exit status is that task's own: 0 if it worked,
-# non-zero if it didn't. So `./run_task.sh test && ./run_task.sh build` does
-# what it looks like it does, and CI can call this directly.
+# non-zero if it didn't. So `./run_task.sh test && ./run_task.sh run` does what
+# it looks like it does, and CI can call this directly.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT" || exit 1
@@ -28,38 +47,24 @@ cd "$REPO_ROOT" || exit 1
 # used to report a pass on a red suite.
 SHOULD_QUIT=0
 
-APP_NAME="Sleepy"
-BUNDLE_ID="com.sleepy.app"
+APP_NAME="Sleeppy"
+BUNDLE_ID="com.lockekk.sleeppy"
 APP_BUNDLE="build/${APP_NAME}.app"
-SANDBOX_ENTITLEMENTS="Resources/SleepyMAS.entitlements"
-# `defaults` takes a domain or a path without the .plist suffix. A sandboxed
-# build reads this one instead of the normal domain, which is the single most
-# confusing thing about testing one.
-CONTAINER_DOMAIN="$HOME/Library/Containers/${BUNDLE_ID}/Data/Library/Preferences/${BUNDLE_ID}"
+SANDBOX_ENTITLEMENTS="Resources/SleeppyMAS.entitlements"
+# Where BUILD.md tells you to keep the provisioning profile. PROFILE overrides
+# it, and build_mas.sh looks in the same place, so the documented setup needs no
+# environment variable at all.
+STORE_PROFILE="${PROFILE:-$HOME/.config/sleeppy/${APP_NAME}_Mac_App_Store.provisionprofile}"
 
 # ------------------------------------------------------------------ guards ---
-
-require_macos() {
-    if [ "$(uname -s)" != "Darwin" ]; then
-        echo "This task needs macOS — Sleepy is an AppKit app and the package"
-        echo "declares .macOS(.v13), so it cannot even compile elsewhere."
-        return 1
-    fi
-    if ! command -v swift >/dev/null 2>&1; then
-        echo "swift not found. Install Xcode (15+) or the command line tools."
-        return 1
-    fi
-    return 0
-}
 
 # Two copies means two moons in the menu bar and two countdowns racing each
 # other, which reads as the app being broken. Always clear the way first.
 stop_running_app() {
     if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
-        # Braced because the ellipsis follows immediately: bash takes the
-        # first byte of a multibyte character to be part of the variable
-        # name, so `$APP_NAME…` expands an unset name and prints the rest of
-        # the character as loose bytes.
+        # Braced because the ellipsis follows immediately: bash takes the first
+        # byte of a multibyte character to be part of the variable name, so
+        # `$APP_NAME…` expands an unset name and prints loose bytes.
         echo "Quitting the running ${APP_NAME}…"
         pkill -x "$APP_NAME"
         # cfprefsd writes a quitting app's defaults back out; give it a moment
@@ -68,44 +73,173 @@ stop_running_app() {
     fi
 }
 
+# A package build leaves an Apple Distribution signature and an embedded store
+# profile in build/, and macOS will not execute that: the kernel SIGKILLs it, so
+# the only symptom is "Killed: 9" with no explanation and nothing in the log. It
+# is correct behaviour — that signature is only valid for an app the App Store
+# delivered — but it looks exactly like a crash, so say so first.
+warn_if_store_build() {
+    [ -f "$APP_BUNDLE/Contents/embedded.provisionprofile" ] || return 1
+    echo "$APP_BUNDLE is the App Store build — it cannot run on this Mac."
+    echo "An Apple Distribution signature is only valid through the store, so"
+    echo "macOS kills it on launch (\"Killed: 9\"). That is expected, and the"
+    echo "package in build/ is still good to upload."
+    echo ""
+    echo "Rebuild a runnable one:  ./run_task.sh 1"
+    return 0
+}
+
+# ------------------------------------------------------------- environment ---
+
+env_ok()   { printf "  ok       %s\n" "$1"; }
+env_bad()  { printf "  MISSING  %s\n" "$1"; [ -n "${2:-}" ] && printf "           %s\n" "$2"; }
+
+ENV_BASE_DONE=0
+
+# Can this machine build at all. Runs once per invocation; every task needs it.
+check_base() {
+    [ "$ENV_BASE_DONE" = "1" ] && return 0
+    ENV_BASE_DONE=1
+    local problems=0
+
+    if [ "$(uname -s)" != "Darwin" ]; then
+        echo "--- ENVIRONMENT ---"
+        env_bad "not macOS" "Sleeppy is AppKit and declares .macOS(.v13)."
+        return 1
+    fi
+    command -v swift >/dev/null 2>&1 || {
+        echo "--- ENVIRONMENT ---"
+        env_bad "swift not found" "Install Xcode 15+ or the command line tools."
+        problems=$((problems + 1))
+    }
+    local f
+    for f in VERSION Resources/Info.plist Resources/AppIcon.icns \
+             "$SANDBOX_ENTITLEMENTS" scripts/build_app.sh; do
+        [ -e "$f" ] || { env_bad "$f"; problems=$((problems + 1)); }
+    done
+
+    [ "$problems" = "0" ] && return 0
+    echo ""
+    echo "$problems problem(s) — this machine cannot build Sleeppy yet."
+    return 1
+}
+
+# Only what the DMG needs. Checked when you ask for one, not before every build.
+#
+# The entitlements file is in here because codesign reports a missing one as
+# "cannot read entitlement data" partway through a signing run, after the
+# universal build has already been paid for.
+check_signing_dmg() {
+    local problems=0
+    security find-identity -v -p codesigning 2>/dev/null \
+        | grep -q "Developer ID Application" || {
+        env_bad "Developer ID Application certificate" \
+                "https://developer.apple.com/account/resources/certificates"
+        problems=$((problems + 1))
+    }
+    [ -f "Resources/${APP_NAME}.entitlements" ] || {
+        env_bad "Resources/${APP_NAME}.entitlements" \
+                "The hardened runtime's entitlements — deploy_macos.sh signs with it."
+        problems=$((problems + 1))
+    }
+    [ "$problems" = "0" ]
+}
+
+# Only what the store package needs: two certificates and a profile that grants
+# this exact bundle. Each of these otherwise fails late and unhelpfully — the
+# profile one at upload, which is the most expensive place to learn it.
+check_signing_asc() {
+    local problems=0 app_identity team_id=""
+
+    app_identity="$(security find-identity -v -p codesigning 2>/dev/null \
+        | grep "Apple Distribution" | head -n 1 | awk -F '"' '{print $2}')"
+    if [ -n "$app_identity" ]; then
+        team_id="$(echo "$app_identity" | sed -nE 's/.*\(([A-Z0-9]{10})\)$/\1/p')"
+    else
+        env_bad "Apple Distribution certificate" \
+                "https://developer.apple.com/account/resources/certificates"
+        problems=$((problems + 1))
+    fi
+
+    security find-identity -v 2>/dev/null \
+        | grep -q "3rd Party Mac Developer Installer" || {
+        env_bad "3rd Party Mac Developer Installer certificate" \
+                "Same page — it signs the .pkg, and is a separate certificate."
+        problems=$((problems + 1))
+    }
+
+    if [ ! -f "$STORE_PROFILE" ]; then
+        env_bad "provisioning profile at $STORE_PROFILE" \
+                "Mac App Store profile for $BUNDLE_ID — see BUILD.md."
+        problems=$((problems + 1))
+    else
+        local plist grants
+        plist="$(security cms -D -i "$STORE_PROFILE" 2>/dev/null)"
+        grants="$(printf '%s' "$plist" \
+            | plutil -extract Entitlements.application-identifier raw - 2>/dev/null)"
+        [ -z "$grants" ] && grants="$(printf '%s' "$plist" \
+            | plutil -extract 'Entitlements.com\.apple\.application-identifier' raw - 2>/dev/null)"
+
+        if [ -n "$team_id" ] && [ "$grants" != "$team_id.$BUNDLE_ID" ]; then
+            env_bad "profile grants '${grants:-<unreadable>}'" \
+                    "needed $team_id.$BUNDLE_ID"
+            problems=$((problems + 1))
+        fi
+        # A development profile signs cleanly and is then refused at upload,
+        # which is the most expensive way to find out you clicked the wrong row.
+        if printf '%s' "$plist" | grep -q "get-task-allow"; then
+            env_bad "that profile is a DEVELOPMENT profile" \
+                    "Apple refuses it at upload. Download the distribution one."
+            problems=$((problems + 1))
+        fi
+    fi
+
+    [ "$problems" = "0" ] && return 0
+    echo ""
+    echo "$problems problem(s) — see BUILD.md."
+    return 1
+}
+
+# ----------------------------------------------------------------- outputs ---
+#
+# Shippable artifacts land here, not in build/. Two reasons: `build/` is
+# scratch that the clean task wipes, and a signed DMG or an uploaded package is
+# the one thing in this repo you would be annoyed to rebuild. Keeping them apart
+# means clean can stay blunt.
+#
+# The name carries the version, the platform and the architecture, because a
+# folder of files called Sleeppy.dmg tells you nothing three releases later —
+# and because the version in the name is the one thing a bug report can quote.
+OUTPUT_DIR="outputs"
+
+finalize_artifact() {
+    local source_file="$1" ext="$2" arch="${3:-universal}"
+    local version
+    version="$(cat VERSION 2>/dev/null || echo 0.0.0)"
+    local final_name="${APP_NAME}_${version}_macos_${arch}.${ext}"
+
+    if [ ! -f "$source_file" ]; then
+        echo "Error: expected an artifact at $source_file, found none." >&2
+        return 1
+    fi
+    mkdir -p "$OUTPUT_DIR"
+    mv "$source_file" "$OUTPUT_DIR/$final_name" || return 1
+    echo "==> $OUTPUT_DIR/$final_name  ($(du -h "$OUTPUT_DIR/$final_name" | awk '{print $1}'))"
+}
+
 # ------------------------------------------------------------------ timing ---
 
 format_duration() {
-    local elapsed="$1"
-    local minutes=$((elapsed / 60))
-    local seconds=$((elapsed % 60))
+    local minutes=$(( $1 / 60 )) seconds=$(( $1 % 60 ))
     printf "%dm %02ds" "$minutes" "$seconds"
 }
 
-is_timed_input() {
-    case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in
-        1|"test"|\
-        2|"run"|2f|"run-fast"|\
-        3|"build"|3f|"build-fast"|\
-        4|"sandbox"|\
-        8|"dmg")
-            return 0
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-
 run_timed_task() {
-    local input="$1"
-    if ! is_timed_input "$input"; then
-        process_input "$@"
-        return $?
-    fi
-
     local start_time=$SECONDS
     process_input "$@"
     local status=$?
-    local elapsed=$((SECONDS - start_time))
-
     printf "Task time: "
-    format_duration "$elapsed"
+    format_duration "$((SECONDS - start_time))"
     printf "\n"
     return "$status"
 }
@@ -115,12 +249,14 @@ run_timed_task() {
 build_app() {
     local label="$1"
     echo "--- BUILDING ${label} ---"
-    [ -n "${ARCHS:-}" ] && echo "    architectures: $ARCHS"
+    # Architectures are not echoed here: build_app.sh prints them from `lipo`
+    # against the binary it actually produced, which is the truthful version.
     [ -n "${ENTITLEMENTS:-}" ] && echo "    entitlements:  $ENTITLEMENTS"
     ./scripts/build_app.sh || return 1
 }
 
 launch_app() {
+    warn_if_store_build && return 1
     stop_running_app
     echo "Launching…"
     open "$APP_BUNDLE"
@@ -129,259 +265,72 @@ launch_app() {
 # What a bundle actually got signed with, which is the only thing that settles
 # whether a "sandboxed build" really is one.
 show_entitlements() {
-    if [ ! -d "$APP_BUNDLE" ]; then
-        echo "  (no bundle at $APP_BUNDLE)"
-        return
-    fi
     local dump
     dump="$(codesign -d --entitlements - "$APP_BUNDLE" 2>&1)"
-    if echo "$dump" | grep -q "app-sandbox"; then
-        echo "  sandboxed: YES"
-    else
-        echo "  sandboxed: no"
-    fi
+    echo "$dump" | grep -q "app-sandbox" && echo "  sandboxed: YES" || echo "  sandboxed: no"
     echo "$dump" | grep -oE "com\.apple\.security\.[a-z.-]+" | sort -u | sed 's/^/    /'
-}
-
-read_default() {
-    local domain="$1" key="$2"
-    defaults read "$domain" "$key" 2>/dev/null || echo "(unset)"
-}
-
-# --------------------------------------------------------------- sub-tasks ---
-
-choose_sleep_method() {
-    echo "Which route should Sleepy use to sleep the Mac?"
-    echo "  1) auto        IOKit, then pmset, then Apple events (the default)"
-    echo "  2) iokit       IOPMSleepSystem only — what ships, sandboxed or not"
-    echo "  3) pmset       pmset only — the subprocess route on its own"
-    echo "  4) applescript Apple events only — consent prompt, even outside the sandbox"
-    local choice method
-    read -p "Select (1-4, or Enter to cancel): " choice
-    case "$choice" in
-        1) method="auto" ;;
-        2) method="iokit" ;;
-        3) method="pmset" ;;
-        4) method="applescript" ;;
-        *) echo "Cancelled."; return 0 ;;
-    esac
-
-    # Read at launch, and cfprefsd would otherwise flush the old value back over
-    # this one when the app quits.
-    stop_running_app
-
-    defaults write "$BUNDLE_ID" sleepMethod "$method"
-    echo "Set sleepMethod = $method  (normal build)"
-
-    if [ -f "${CONTAINER_DOMAIN}.plist" ]; then
-        defaults write "$CONTAINER_DOMAIN" sleepMethod "$method"
-        echo "Set sleepMethod = $method  (sandboxed build's container)"
-    fi
-
-    local relaunch
-    read -p "Relaunch $APP_NAME now? [y/N] " relaunch
-    case "$relaunch" in
-        y|Y) [ -d "$APP_BUNDLE" ] && open "$APP_BUNDLE" || echo "No bundle yet — build first." ;;
-    esac
-}
-
-# The wake reason is two undocumented strings that differ between Macs. This is
-# the evidence for whether the classifier in WakeReason.swift matches yours.
-probe_wake_reason() {
-    echo "--- WAKE REASON (run this right after a wake) ---"
-    echo ""
-    echo "IOPMrootDomain — what the app itself reads:"
-    ioreg -n IOPMrootDomain -r -d 1 | grep -iE "wake" | sed 's/^ */  /'
-    echo ""
-    echo "Power log — the same thing, with timestamps:"
-    pmset -g log | grep -iE "wake from|due to" | tail -20 | sed 's/^/  /'
-    echo ""
-    echo "A HID wake should show 'Wake Type' of HID Activity; a lid or power"
-    echo "button wake should name it in 'Wake Reason'. If they don't, the"
-    echo "matcher in Sources/SleepyCore/WakeReason.swift needs your wording."
-}
-
-# Task 6 greps ioreg and pmset for the raw strings. This asks the app itself
-# what it made of them, which is the part that can actually be wrong — and it
-# asks the same question about the mouse and about remote logins. Read-only:
-# nothing here can sleep the Mac.
-run_cli_probe() {
-    echo "--- WHAT SLEEPY'S READERS SEE ---"
-    if [ ! -d "$APP_BUNDLE" ]; then
-        echo "No bundle at $APP_BUNDLE. Build it first (task 3)."
-        return 1
-    fi
-
-    local binary="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
-    "$binary" probe || return 1
-    echo ""
-    "$binary" status || return 1
-    echo ""
-    echo "Rehearse a sleep without sleeping anything:"
-    echo "  $binary sleep --dry-run --countdown 2 --quiet 1"
-    echo ""
-    echo "That runs both stages on the real clock and the real mouse, then"
-    echo "reports instead of sleeping. Exit 0 would have slept, 3 refused for a"
-    echo "remote login, 4 ran out of patience. \`$APP_NAME help\` has the rest."
-}
-
-show_state() {
-    echo "--- STATE ---"
-    echo ""
-    echo "Repo:"
-    echo "  version:  $(cat VERSION 2>/dev/null || echo '(no VERSION file)')"
-    echo "  branch:   $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '(not a git checkout)')"
-    echo ""
-
-    if [ "$(uname -s)" != "Darwin" ]; then
-        echo "(not macOS — nothing else to report)"
-        return 0
-    fi
-
-    echo "Bundle ($APP_BUNDLE):"
-    if [ -d "$APP_BUNDLE" ]; then
-        echo "  built:    $(date -r "$APP_BUNDLE" '+%Y-%m-%d %H:%M')"
-        echo "  arches:   $(lipo -archs "$APP_BUNDLE/Contents/MacOS/$APP_NAME" 2>/dev/null)"
-        show_entitlements
-    else
-        echo "  (not built)"
-    fi
-    echo ""
-
-    # "(unset)" means the app is using its registered default, not that the
-    # setting is missing — protectRemoteSessions in particular defaults to on.
-    echo "Preferences (normal build):"
-    echo "  sleepMethod:           $(read_default "$BUNDLE_ID" sleepMethod)"
-    echo "  autoSleepAfterWake:    $(read_default "$BUNDLE_ID" autoSleepAfterWake)"
-    echo "  wakeCooldownSeconds:   $(read_default "$BUNDLE_ID" wakeCooldownSeconds)"
-    echo "  protectRemoteSessions: $(read_default "$BUNDLE_ID" protectRemoteSessions)"
-
-    if [ -f "${CONTAINER_DOMAIN}.plist" ]; then
-        echo ""
-        echo "Preferences (sandboxed build's container — separate on purpose):"
-        echo "  sleepMethod:           $(read_default "$CONTAINER_DOMAIN" sleepMethod)"
-        echo "  autoSleepAfterWake:    $(read_default "$CONTAINER_DOMAIN" autoSleepAfterWake)"
-        echo "  protectRemoteSessions: $(read_default "$CONTAINER_DOMAIN" protectRemoteSessions)"
-    fi
-    echo ""
-
-    if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
-        echo "Running:  yes (pid $(pgrep -x "$APP_NAME" | tr '\n' ' '))"
-    else
-        echo "Running:  no"
-    fi
 }
 
 # ---------------------------------------------------------------- dispatch ---
 
 process_input() {
-    local input_lower
-    input_lower=$(echo "$1" | tr '[:upper:]' '[:lower:]')
+    case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in
+        # Host arch, because this build only ever runs on this Mac. SANDBOX=1
+        # builds it under the store's entitlements and still runs — the one
+        # build that is both sandboxed and runnable, and the only way to see
+        # sandboxed behaviour before Apple does.
+        1|"run"|"build")
+            check_base || return 1
+            if [ -n "${SANDBOX:-}" ]; then
+                [ -f "$SANDBOX_ENTITLEMENTS" ] || {
+                    echo "Missing $SANDBOX_ENTITLEMENTS"; return 1; }
+                ENTITLEMENTS="$SANDBOX_ENTITLEMENTS" ARCHS="${ARCHS:-$(uname -m)}" \
+                    build_app "SANDBOXED (App Store conditions)" || return 1
+                echo ""
+                show_entitlements
+            else
+                ARCHS="${ARCHS:-$(uname -m)}" build_app "THIS MAC" || return 1
+            fi
+            launch_app
+            ;;
 
-    case "$input_lower" in
-        1|"test")
-            require_macos || return 1
+        # Signed, not notarized. Notarization goes out to Apple and waits, which
+        # is a release step, and this runner is for developing. `make dmg`
+        # notarizes and staples — see BUILD.md.
+        2|"dmg")
+            check_base || return 1
+            check_signing_dmg || return 1
+            echo "--- SIGNED DMG (not notarized) ---"
+            echo "For machines you own. Any other Mac refuses a download of it."
+            ALLOW_UNNOTARIZED=1 ./scripts/deploy_macos.sh || return 1
+            finalize_artifact "build/${APP_NAME}.dmg" dmg || return 1
+            ;;
+
+        3|"asc"|"mas"|"store"|"pkg")
+            check_base || return 1
+            check_signing_asc || return 1
+            echo "--- APP STORE PACKAGE ---"
+            ./scripts/build_mas.sh || return 1
+            finalize_artifact "build/${APP_NAME}.pkg" pkg || return 1
+            echo ""
+            echo "Upload it — see BUILD.md. build/${APP_NAME}.app is now the"
+            echo "store build and will not run here; task 1 rebuilds a runnable"
+            echo "one without touching the package."
+            ;;
+
+        4|"test")
+            check_base || return 1
             echo "--- RUNNING TEST SUITE ---"
             swift test || { echo "Tests failed."; return 1; }
             ;;
 
-        2|"run")
-            require_macos || return 1
-            build_app "UNIVERSAL" || return 1
-            launch_app
-            ;;
-
-        2f|"run-fast")
-            require_macos || return 1
-            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 1
-            launch_app
-            ;;
-
-        3|"build")
-            require_macos || return 1
-            build_app "UNIVERSAL" || return 1
-            ;;
-
-        3f|"build-fast")
-            require_macos || return 1
-            ARCHS="$(uname -m)" build_app "HOST ARCH ONLY" || return 1
-            ;;
-
-        4|"sandbox")
-            require_macos || return 1
-            if [ ! -f "$SANDBOX_ENTITLEMENTS" ]; then
-                echo "Missing $SANDBOX_ENTITLEMENTS"
-                return 1
-            fi
-            ENTITLEMENTS="$SANDBOX_ENTITLEMENTS" ARCHS="${ARCHS:-$(uname -m)}" \
-                build_app "SANDBOXED (App Store conditions)" || return 1
-            echo ""
-            show_entitlements
-            launch_app
-            ;;
-
-        5|"method"|"sleep-method")
-            require_macos || return 1
-            choose_sleep_method
-            ;;
-
-        6|"probe"|"wake")
-            require_macos || return 1
-            probe_wake_reason
-            ;;
-
-        7|"state"|"status")
-            show_state
-            ;;
-
-        8|"dmg"|"release")
-            require_macos || return 1
-            echo "--- SIGNED + NOTARIZED DMG ---"
-            echo "Needs a Developer ID cert and a notarytool profile; see BUILD.md."
-            ./scripts/deploy_macos.sh || return 1
-            ;;
-
-        8m|"mas"|"store"|"pkg")
-            require_macos || return 1
-            echo "--- APP STORE PACKAGE ---"
-            echo "Needs an Apple Distribution cert, a 3rd Party Mac Developer"
-            echo "Installer cert, and a provisioning profile; see docs/APP_STORE.md."
-            ./scripts/build_mas.sh || return 1
-            ;;
-
-        9|"icon")
-            require_macos || return 1
-            echo "--- REGENERATING AppIcon.icns ---"
-            swift scripts/make_icon.swift . || return 1
-            ;;
-
-        10|"clean")
+        # Deliberately does not touch outputs/. Clean is for scratch you can
+        # regenerate in seconds; a signed artifact is not that, and wiping one
+        # by reflex is the kind of thing you only notice afterwards.
+        5|"clean")
             echo "--- CLEANING ---"
             rm -rf .build build
-            echo "Removed .build and build."
-            ;;
-
-        11|"reset-automation"|"tcc")
-            require_macos || return 1
-            echo "--- RESETTING AUTOMATION CONSENT ---"
-            echo "The next Apple event sleep will ask for permission again."
-            tccutil reset AppleEvents "$BUNDLE_ID"
-            ;;
-
-        12|"verify"|"checklist")
-            if [ -f docs/VERIFYING.md ]; then
-                "${PAGER:-less}" docs/VERIFYING.md
-            else
-                echo "docs/VERIFYING.md is missing."
-                return 1
-            fi
-            ;;
-
-        # No "probe" alias here: task 6 already answers to it, and a case
-        # matches the first pattern that fits, so this one would never run.
-        13|"cli"|"readers")
-            require_macos || return 1
-            run_cli_probe
+            echo "Removed .build and build. $OUTPUT_DIR/ left alone."
             ;;
 
         q|"quit"|"exit")
@@ -404,35 +353,26 @@ if [ "$#" -gt 0 ]; then
     exit $?
 fi
 
+# Once, before the menu is ever shown: if this machine cannot build, saying so
+# now beats letting someone pick a task and read a compiler error.
+check_base || exit 1
+
 while true; do
     echo ""
     echo "=================================================="
-    echo "          Sleepy Build & Task Runner              "
+    echo "          Sleeppy Build & Task Runner              "
     echo "=================================================="
-    echo "  1)  Test (swift test)"
-    echo "  2)  Build & Run (universal)"
-    echo "  2f) Build & Run (host arch only, faster)"
-    echo "  3)  Build only (universal)"
-    echo "  3f) Build only (host arch only, faster)"
-    echo "  4)  Sandboxed build (App Store conditions)"
-    echo "  5)  Sleep route (auto / iokit / pmset / applescript)"
-    echo "  6)  Probe wake reason (run right after a wake)"
-    echo "  7)  State (bundle, entitlements, preferences)"
-    echo "  8)  DMG (signed + notarized)"
-    echo "  8m) App Store package (.pkg, sandboxed)"
-    echo "  9)  Regenerate icon"
-    echo "  10) Clean"
-    echo "  11) Reset Automation consent"
-    echo "  12) Verification checklist"
-    echo "  13) What Sleepy's readers see (probe + status, read-only)"
+    echo "  1)  Build & Run          (this Mac)"
+    echo "  2)  DMG                  (signed, machines you own)"
+    echo "  3)  App Store package    (upload ready)"
+    echo "  4)  Test"
+    echo "  5)  Clean"
     echo "  q)  Quit"
     echo ""
-    read -p "Select a task (1-13, 2f/3f/8m, or q): " input
+    read -p "Select a task (1-5 or q): " input
 
     # A failed task leaves the menu up — you almost always want another go at
     # it. Only the quit task ends the loop.
     run_timed_task "$input"
-    if [ "$SHOULD_QUIT" -eq 1 ]; then
-        break
-    fi
+    [ "$SHOULD_QUIT" = "1" ] && break
 done

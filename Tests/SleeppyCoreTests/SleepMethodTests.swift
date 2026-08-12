@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// No real sleeper is constructed and run here: `PowerManagementSleeper` and
 /// `PMSetSleeper` would sleep the machine and `AppleScriptSleeper` would raise

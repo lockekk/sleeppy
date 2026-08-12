@@ -1,14 +1,14 @@
 #!/bin/bash
 #
-# Builds and signs Sleepy as a Mac App Store submission package.
+# Builds and signs Sleeppy as a Mac App Store submission package.
 #
 #     ./scripts/build_mas.sh                       # auto-detect identities
-#     PROFILE=~/Downloads/Sleepy.provisionprofile ./scripts/build_mas.sh
+#     PROFILE=~/Downloads/Sleeppy.provisionprofile ./scripts/build_mas.sh
 #     SKIP_PROFILE=1 ./scripts/build_mas.sh        # pipeline check only, NOT submittable
 #
-# Output: build/Sleepy.pkg — upload with Transporter, or with
+# Output: build/Sleeppy.pkg — upload with Transporter, or with
 #
-#     xcrun altool --upload-app -f build/Sleepy.pkg -t macos \
+#     xcrun altool --upload-app -f build/Sleeppy.pkg -t macos \
 #         --apiKey <key-id> --apiIssuer <issuer-id>
 #
 # This is deliberately not scripted here: it needs App Store Connect
@@ -25,12 +25,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO_ROOT="$PWD"
 
-APP_NAME="Sleepy"
-BUNDLE_ID="com.sleepy.app"
+APP_NAME="Sleeppy"
+BUNDLE_ID="com.lockekk.sleeppy"
 BUILD_DIR="$REPO_ROOT/build"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 PKG_PATH="$BUILD_DIR/${APP_NAME}.pkg"
-SANDBOX_ENTITLEMENTS="$REPO_ROOT/Resources/SleepyMAS.entitlements"
+SANDBOX_ENTITLEMENTS="$REPO_ROOT/Resources/SleeppyMAS.entitlements"
 
 APP_IDENTITY="${APP_IDENTITY:-}"
 INSTALLER_IDENTITY="${INSTALLER_IDENTITY:-}"
@@ -97,22 +97,47 @@ echo "==> Signing as team $TEAM_ID"
 # else. Refusing here is the cheaper error.
 WANT_APP_ID="$TEAM_ID.$BUNDLE_ID"
 
+# Two spellings, because Apple uses both. A Mac App Store profile carries a bare
+# `application-identifier`; the `com.apple.`-prefixed form turns up on other
+# profile types. Looking for only the prefixed one made every valid Mac profile
+# read as <unreadable>, which the caller then reported as a mismatch — an
+# extraction bug wearing the costume of a wrong download.
 profile_app_id() {
-    security cms -D -i "$1" 2>/dev/null \
-        | plutil -extract Entitlements.com\\.apple\\.application-identifier raw - 2>/dev/null \
-        || true
+    local plist
+    plist="$(security cms -D -i "$1" 2>/dev/null)" || return 0
+    local key
+    for key in "application-identifier" "com\\.apple\\.application-identifier"; do
+        local value
+        value="$(printf '%s' "$plist" \
+            | plutil -extract "Entitlements.$key" raw - 2>/dev/null)" || continue
+        if [ -n "$value" ]; then
+            printf '%s' "$value"
+            return 0
+        fi
+    done
+    return 0
 }
 
+# Where the profile is kept when nobody says otherwise. BUILD.md tells you to
+# put it here, so looking here means the documented setup needs no PROFILE= at
+# all — and the build stops depending on which volume happens to be mounted.
+DEFAULT_PROFILE_DIR="$HOME/.config/sleeppy"
+
 if [ -z "$PROFILE" ] && [ -z "${SKIP_PROFILE:-}" ]; then
+    # Both locations are searched by what the profile *grants*, never by being
+    # the newest file. Xcode's folder in particular accumulates one per app
+    # across every project on the machine.
     XCODE_PROFILES="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
     while IFS= read -r candidate; do
         [ -n "$candidate" ] || continue
         if [ "$(profile_app_id "$candidate")" = "$WANT_APP_ID" ]; then
             PROFILE="$candidate"
-            echo "==> Found a matching profile in Xcode's folder"
+            echo "==> Using profile $candidate"
             break
         fi
-    done <<< "$(ls -t "$XCODE_PROFILES"/*.provisionprofile 2>/dev/null || true)"
+    done <<< "$(ls -t "$DEFAULT_PROFILE_DIR"/*.provisionprofile \
+                      "$DEFAULT_PROFILE_DIR"/*.mobileprovision \
+                      "$XCODE_PROFILES"/*.provisionprofile 2>/dev/null || true)"
 fi
 
 # An explicitly given profile is held to the same test — passing the wrong path
@@ -143,9 +168,14 @@ Create one at https://developer.apple.com/account/resources/profiles:
        sandbox is not one).
     2. New profile, type "Mac App Store Connect" / Mac App Distribution,
        against that App ID and your Apple Distribution certificate.
-    3. Download it and point this script at it:
+    3. Download it to $DEFAULT_PROFILE_DIR, which this script searches:
 
-           PROFILE=~/Downloads/Sleepy.provisionprofile ./scripts/build_mas.sh
+           mkdir -p $DEFAULT_PROFILE_DIR && chmod 700 $DEFAULT_PROFILE_DIR
+           mv ~/Downloads/*.provisionprofile $DEFAULT_PROFILE_DIR/
+
+       Or point at it explicitly, from anywhere:
+
+           PROFILE=/path/to/Sleeppy.provisionprofile ./scripts/build_mas.sh
 
 To exercise the rest of this script without one — which produces a package
 that will NOT upload — run with SKIP_PROFILE=1.
@@ -177,7 +207,7 @@ ARCHS="arm64 x86_64" "$REPO_ROOT/scripts/build_app.sh"
 # NSAppleEventsUsageDescription comes out. It exists for AppleScriptSleeper,
 # the last rung of the fallback chain, and that rung cannot run here: sending
 # an Apple event from the sandbox needs an automation entitlement that
-# Resources/SleepyMAS.entitlements deliberately does not carry. A usage string
+# Resources/SleeppyMAS.entitlements deliberately does not carry. A usage string
 # for permission the app can never ask for is a question at review with no good
 # answer.
 
@@ -192,14 +222,14 @@ echo "    removed:     NSAppleEventsUsageDescription"
 
 # -------------------------------------------------------------- entitlements --
 #
-# Resources/SleepyMAS.entitlements is the sandbox claim and nothing else, which
+# Resources/SleeppyMAS.entitlements is the sandbox claim and nothing else, which
 # is what makes it usable for the unsigned test builds that run/run_task.sh
 # produces. A submission additionally has to claim the identity the profile
 # grants, so those two keys are derived here from the certificate rather than
 # checked in — they are team-specific, and a stale copy in the repository would
 # fail in a way that points at the wrong thing.
 
-DERIVED_ENTITLEMENTS="$BUILD_DIR/SleepyMAS-signed.entitlements"
+DERIVED_ENTITLEMENTS="$BUILD_DIR/SleeppyMAS-signed.entitlements"
 cp "$SANDBOX_ENTITLEMENTS" "$DERIVED_ENTITLEMENTS"
 /usr/libexec/PlistBuddy \
     -c "Add :com.apple.application-identifier string $TEAM_ID.$BUNDLE_ID" \

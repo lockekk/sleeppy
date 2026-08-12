@@ -89,7 +89,7 @@ public struct FallbackSleeper: SystemSleeping {
 /// build can be tested every way before deciding how the app ships, not so
 /// users have to hold an opinion about Apple events.
 ///
-///     defaults write com.sleepy.app sleepMethod pmset
+///     defaults write com.lockekk.sleeppy sleepMethod pmset
 ///
 /// Read once at launch, so changing it needs a relaunch.
 public enum SleepMethod: String, CaseIterable {

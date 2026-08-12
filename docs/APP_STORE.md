@@ -1,7 +1,7 @@
-# Can Sleepy be sold on the Mac App Store?
+# Can Sleeppy be sold on the Mac App Store?
 
 **Yes, and at no cost to how it works.** The sandbox question that
-`docs/VERIFYING.md` was written to answer is settled: Sleepy sleeps the Mac from
+`docs/VERIFYING.md` was written to answer is settled: Sleeppy sleeps the Mac from
 inside the App Sandbox using one public IOKit call, needing no entitlement
 beyond the sandbox itself, no consent prompt, and no subprocess.
 
@@ -46,7 +46,7 @@ _IOPMSleepSystem
 
 Its own entitlements are for display control, the SMC, battery data and power
 logging — nothing that grants sleep. `pmset sleepnow` works for an ordinary user
-because `IOPMSleepSystem` works for an ordinary user. Sleepy was launching a
+because `IOPMSleepSystem` works for an ordinary user. Sleeppy was launching a
 process to make a call it could have made itself.
 
 ## The sandbox allows it, in writing
@@ -83,7 +83,7 @@ Privacy & Security afterwards.
 `docs/VERIFYING.md` §4b asks for the sandbox to be tested by sleeping a
 sandboxed build. That is not a test this repo is allowed to run — somebody uses
 this machine, possibly over SSH. So it was run as a read-only probe instead: a
-bundle signed with `Resources/SleepyMAS.entitlements`, which opens the power
+bundle signed with `Resources/SleeppyMAS.entitlements`, which opens the power
 management connection and closes it again, and never calls `IOPMSleepSystem`.
 The same binary was run unsandboxed for a baseline.
 
@@ -123,8 +123,8 @@ system binary is a thing App Review can take an interest in for its own reasons.
 On 2026-08-12 a sandboxed build slept an Apple Silicon Mac running macOS 26.5.2.
 Not a probe and not an inference — the machine went to sleep and was woken again.
 
-- The bundle was built by `./run_task.sh sandbox`, signed with
-  `Resources/SleepyMAS.entitlements` and nothing else. `codesign -d` reports
+- The bundle was built by `SANDBOX=1 ./run_task.sh 1`, signed with
+  `Resources/SleeppyMAS.entitlements` and nothing else. `codesign -d` reports
   `com.apple.security.app-sandbox` and no other key.
 - Its container held `sleepMethod = iokit`. That matters: `SleepMethod.iokit`
   returns a bare `PowerManagementSleeper`, not a `FallbackSleeper`, so `pmset`
@@ -141,8 +141,8 @@ Not a probe and not an inference — the machine went to sleep and was woken aga
   2026-08-12 17:38:26 +1200 Sleep  Entering Sleep state due to 'Software Sleep pid=62916'
   ```
 
-  PID 62916 was the sandboxed `Sleepy` itself, launched from
-  `build/Sleepy.app` at 17:38:08. Not a `pmset` subprocess, which would appear
+  PID 62916 was the sandboxed `Sleeppy` itself, launched from
+  `build/Sleeppy.app` at 17:38:08. Not a `pmset` subprocess, which would appear
   under its own short-lived PID, and not `System Events`. `SleepRecord` does not
   store the route, so this is where the route is actually readable — worth
   knowing, because the history cannot answer the question on its own.
@@ -165,7 +165,7 @@ reasons, and neither death is visible from the code:
   the exec is *reachable* — which the table above measures — buys nothing here.
 - **The Apple event route cannot send its event.** It needs
   `com.apple.security.automation.apple-events` and the `com.apple.systemevents`
-  temporary exception, and `Resources/SleepyMAS.entitlements` deliberately
+  temporary exception, and `Resources/SleeppyMAS.entitlements` deliberately
   carries neither.
 
 So the honest reading of the risk: if `IOPMSleepSystem` works sandboxed, the
@@ -185,7 +185,7 @@ its primary source, and with it the hostnames.
 The fallback that was already written for exactly this holds.
 `IOPMCopyAssertionsByProcess` works sandboxed and found the live
 `com.apple.powermanagement.ttyassertion` during the probe, with a real SSH
-session open at the time. So **Keep remote logins connected** still works in a
+session open at the time. So **Keep awake during SSH sessions** still works in a
 store build; it degrades to knowing that somebody is out there without being
 able to say who, which is what `RemoteSession(host: "")` already represents.
 
@@ -196,14 +196,14 @@ connected from", and a store build will not have one.
 
 ## What changed in the code
 
-- `PowerManagementSleeper` (`Sources/SleepyCore/SystemSleeper.swift`) —
+- `PowerManagementSleeper` (`Sources/SleeppyCore/SystemSleeper.swift`) —
   `IOPMFindPowerManagement` then `IOPMSleepSystem`, off the main thread.
 - `SleepMethod.auto` now chains three rungs: IOKit, then `pmset`, then Apple
   events, ordered by what each costs when it works — nothing, a subprocess, a
   revocable consent prompt. A normal launch stops at the first.
 - `SleepMethod.powerManagement` (`iokit`) forces the new route on its own, for
   proving the fallbacks are not quietly doing the work.
-- `Resources/SleepyMAS.entitlements` is down to `com.apple.security.app-sandbox`.
+- `Resources/SleeppyMAS.entitlements` is down to `com.apple.security.app-sandbox`.
   The Apple events entitlement and the temporary exception are gone.
 
 `AppleScriptSleeper` is kept as the last rung. It costs nothing while it is not
@@ -240,12 +240,12 @@ against the real certificates on 2026-08-12 — it produced a valid signed packa
 
 Two things it cannot do for you:
 
-- **The provisioning profile.** Register an App ID for `com.sleepy.app`, create a
+- **The provisioning profile.** Register an App ID for `com.lockekk.sleeppy`, create a
   Mac App Store profile against it, download it, and pass
-  `PROFILE=…/Sleepy.provisionprofile`. Without one the script refuses; with
+  `PROFILE=…/Sleeppy.provisionprofile`. Without one the script refuses; with
   `SKIP_PROFILE=1` it builds a package that is good for checking the pipeline
   and will not upload.
-- **The upload.** Transporter, or `xcrun altool --upload-app -f build/Sleepy.pkg
+- **The upload.** Transporter, or `xcrun altool --upload-app -f build/Sleeppy.pkg
   -t macos`, with App Store Connect credentials. Left manual on purpose.
 
 ## Reproducing this
@@ -261,6 +261,6 @@ nm -u /usr/bin/pmset | grep -iE "IOPM(Sleep|FindPower)"
 
 The probe itself was a throwaway, per the standing rule in `CLAUDE.md` that a
 permanent test depending on machine state is a flaky test. To rebuild one: sign
-a bundle with `Resources/SleepyMAS.entitlements`, call
+a bundle with `Resources/SleeppyMAS.entitlements`, call
 `IOPMFindPowerManagement(mach_port_t(MACH_PORT_NULL))`, check the result is
 non-zero, and `IOServiceClose` it. Do not call `IOPMSleepSystem` from a probe.

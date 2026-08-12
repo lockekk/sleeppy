@@ -1,12 +1,12 @@
 import Foundation
 
-/// What an invocation asked Sleepy to do.
+/// What an invocation asked Sleeppy to do.
 ///
 /// Turning argv into one of these is a decision worth testing, so it lives here
 /// rather than in the AppKit shell. Nothing in this file reads UserDefaults,
 /// starts a run loop, or touches the machine — the tests drive the whole
 /// surface as pure values.
-public enum SleepyCommand: Equatable {
+public enum SleeppyCommand: Equatable {
     /// No arguments, or an argument Launch Services added: be the menu bar app,
     /// exactly as before there was a command line at all.
     case runApp
@@ -119,7 +119,7 @@ public enum CommandLineParser {
     public static func parse(
         arguments: [String],
         defaults: CommandLineDefaults = .fallback
-    ) throws -> SleepyCommand {
+    ) throws -> SleeppyCommand {
         guard let verb = arguments.first else { return .runApp }
 
         // Launch Services still passes a process-serial-number argument to a
@@ -279,19 +279,19 @@ public enum CommandLineParser {
     }
 
     public static let usage = """
-    Sleepy — put this Mac to sleep without waking it straight back up.
+    Sleeppy — put this Mac to sleep without waking it straight back up.
 
     USAGE
-      Sleepy                       Run as the menu bar app (no arguments).
-      Sleepy probe [--json]        Print what Sleepy's readers see right now.
-      Sleepy status [--json]       Print whether the app is running, and how it
+      Sleeppy                       Run as the menu bar app (no arguments).
+      Sleeppy probe [--json]        Print what Sleeppy's readers see right now.
+      Sleeppy status [--json]       Print whether the app is running, and how it
                                    is configured.
-      Sleepy sleep [options]       Do what clicking Sleep Now does.
-      Sleepy cancel                Do what Cancel Sleep does.
+      Sleeppy sleep [options]       Do what clicking Sleep Now does.
+      Sleeppy cancel                Do what Cancel Sleep does.
 
     SLEEP OPTIONS
       Every option defaults to the preference the status item uses, so an
-      unflagged `sleep` is a click. `Sleepy status` prints the current values.
+      unflagged `sleep` is a click. `Sleeppy status` prints the current values.
 
       --countdown <seconds>  Grace period before the stillness check starts.
                              Range 0–60.
@@ -315,7 +315,7 @@ public enum CommandLineParser {
       2  The arguments did not parse.
       3  Refused: somebody is logged in remotely and --yes was not given.
       4  Timed out waiting for the mouse to hold still.
-      5  Sleepy is not running, so there is nothing to drive.
+      5  Sleeppy is not running, so there is nothing to drive.
 
     A real sleep is handed to the running menu bar app, which runs the identical
     click path: the same countdown in the same menu bar, the same history entry.

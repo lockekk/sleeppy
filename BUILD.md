@@ -1,4 +1,4 @@
-# Building Sleepy
+# Building Sleeppy
 
 Everything behind the product. [README.md](README.md) is what the app does;
 this is how it's built, tested, driven from a script, and shipped.
@@ -8,17 +8,17 @@ Requires Xcode 15+; the result runs on macOS 13+.
 ## Build and run
 
 ```bash
-git clone https://github.com/lockekk/sleepy.git
-cd sleepy
-make app        # → build/Sleepy.app
-open build/Sleepy.app
+git clone https://github.com/lockekk/sleeppy.git
+cd sleeppy
+make app        # → build/Sleeppy.app
+open build/Sleeppy.app
 ```
 
 The full set of targets:
 
 ```bash
 make test     # run the test suite
-make app      # build build/Sleepy.app (universal, ad-hoc signed)
+make app      # build build/Sleeppy.app (universal, ad-hoc signed)
 make run      # build and launch
 make icon     # regenerate Resources/AppIcon.icns from scripts/make_icon.swift
 make dmg      # signed + notarized DMG (see Releasing)
@@ -28,27 +28,72 @@ make clean
 The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
 `swift build` and `swift test` work directly.
 
-`./run_task.sh` wraps all of this in a menu — builds with options, the sandboxed
-build, switching the sleep route, and the wake-reason probe. Run it bare for the
-menu, or name a task: `./run_task.sh sandbox`, `./run_task.sh 2f`.
-`./run_task.sh cli` prints what the readers currently see, and sleeps nothing.
-Named tasks exit with that task's own status, so they chain with `&&` and can be
-called from CI.
+`./run_task.sh` is the menu. Five tasks, because there are only five things
+worth a line:
+
+```bash
+./run_task.sh 1     # build and run it here (this Mac's architecture)
+./run_task.sh 2     # DMG — signed, not notarized, for machines you own
+./run_task.sh 3     # App Store package, upload ready
+./run_task.sh 4     # the test suite
+./run_task.sh 5     # clean
+```
+
+Names work too — `run`, `dmg`, `asc`, `test`, `clean` — and a named task exits
+with that task's own status, so they chain with `&&` and CI can call them.
+
+Tasks 2 and 3 move their artifact into `outputs/`, named with the version:
+
+```
+outputs/Sleeppy_1.0.0_macos_universal.dmg
+outputs/Sleeppy_1.0.0_macos_universal.pkg
+```
+
+`outputs/` is deliberately not under `build/`, so clean can stay blunt without
+ever wiping something that took certificates to produce. It's gitignored.
+
+`SANDBOX=1 ./run_task.sh 1` builds under the store's entitlements and still
+runs. It is the only build that is both sandboxed and runnable, which makes it
+the only way to watch sandboxed behaviour before Apple does — the package from
+task 3 cannot be launched at all.
+
+Architectures are not a decision you have to make. Task 1 builds for this Mac,
+because that is the only machine it will ever run on; tasks 2 and 3 build
+universal, because they go to machines you don't own. `ARCHS` overrides either.
+
+The environment is checked automatically, once per run and scoped to the task:
+every task confirms the toolchain and the repo's own files, task 2 additionally
+wants a Developer ID certificate, and task 3 wants two certificates and a
+provisioning profile that grants this exact bundle. Scoping matters — an
+unscoped check makes a plain build wait on certificate lookups that have nothing
+to do with it. On a machine that has never built this before, the first task you
+run tells you what's missing, rather than failing at compile, then at signing,
+then at upload twenty minutes later.
+
+Things that used to be tasks and are now just commands, because each was a
+one-liner wearing a menu number:
+
+```bash
+swift scripts/make_icon.swift .                  # regenerate the icon
+less docs/VERIFYING.md                           # the verification checklist
+tccutil reset AppleEvents com.lockekk.sleeppy    # forget Automation consent
+build/Sleeppy.app/Contents/MacOS/Sleeppy probe   # what the readers see
+```
 
 ## Layout
 
 | Path | What's in it |
 |---|---|
-| `Sources/SleepyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
-| `Sources/Sleepy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleepyCoreTests/` | 161 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, preference clamping, and command-line parsing. |
+| `Sources/SleeppyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
+| `Sources/Sleeppy/` | The AppKit shell: status item, preferences window, login item. |
+| `Tests/SleeppyCoreTests/` | 165 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, preference clamping, and command-line parsing. |
 | `scripts/` | Bundle assembly, signing/notarization, icon generation. |
 
 The split exists so the interesting part can be tested without a running
 `NSApplication`. `SleepCoordinator` takes time and mouse-idle age as *arguments*
 rather than reading them, so a complete arm → countdown → settle → sleep
 sequence runs in the test suite in microseconds and never touches the real
-machine. Anything with a decision worth testing belongs in `SleepyCore` behind a
+machine. Anything with a decision worth testing belongs in `SleeppyCore` behind a
 protocol — `WakeReasonReading`, `InputActivityMonitoring`, `RemoteSessionDetecting`
 and `SystemSleeping` all exist for that reason, and each has a fake in the tests
 rather than a live system call.
@@ -56,10 +101,10 @@ rather than a live system call.
 ## The command line
 
 The same binary inside the bundle answers to a few commands, so a script can ask
-what Sleepy sees without a click and without a screenshot:
+what Sleeppy sees without a click and without a screenshot:
 
 ```bash
-S=/Applications/Sleepy.app/Contents/MacOS/Sleepy
+S=/Applications/Sleeppy.app/Contents/MacOS/Sleeppy
 
 $S probe                 # what the wake, mouse and remote-login readers see
 $S probe --json          # the same, for something that isn't a person
@@ -85,12 +130,12 @@ Two behaviours are worth knowing:
 A real `sleep` is handed to the running app rather than performed in the CLI
 process: one countdown instead of two racing, the menu bar shows it coming, and
 the sleep happens inside the signed bundle where the sandbox grant applies. It
-therefore needs Sleepy to be running, and exit 0 means the app took the request,
+therefore needs Sleeppy to be running, and exit 0 means the app took the request,
 not that the Mac is already asleep.
 
 The parsing side follows the same split as the app: `CommandLineOptions.swift`
 and `CommandLineReports.swift` are pure — argv in, values out, no IO — and
-`Sources/Sleepy/CommandLineRunner.swift` is the part that reads the machine and
+`Sources/Sleeppy/CommandLineRunner.swift` is the part that reads the machine and
 prints.
 
 ## Verifying a change
@@ -109,11 +154,11 @@ What to do instead:
   and the real mouse and swaps out only the last step:
 
   ```bash
-  build/Sleepy.app/Contents/MacOS/Sleepy probe --json
-  build/Sleepy.app/Contents/MacOS/Sleepy sleep --dry-run --countdown 2 --quiet 1
+  build/Sleeppy.app/Contents/MacOS/Sleeppy probe --json
+  build/Sleeppy.app/Contents/MacOS/Sleeppy sleep --dry-run --countdown 2 --quiet 1
   ```
 
-- **`Sleepy sleep` without `--dry-run` really sleeps the Mac.** It refuses while
+- **`Sleeppy sleep` without `--dry-run` really sleeps the Mac.** It refuses while
   somebody is logged in remotely, but don't lean on that — check `probe` first
   and leave the live path to a human.
 
@@ -138,17 +183,17 @@ The default, `auto`, tries them in that order and stops at the first that works
 can be forced, for testing which is which:
 
 ```bash
-defaults write com.sleepy.app sleepMethod iokit        # IOPMSleepSystem only
-defaults write com.sleepy.app sleepMethod pmset        # pmset only
-defaults write com.sleepy.app sleepMethod applescript  # Apple events only
-defaults write com.sleepy.app sleepMethod auto         # the default
+defaults write com.lockekk.sleeppy sleepMethod iokit        # IOPMSleepSystem only
+defaults write com.lockekk.sleeppy sleepMethod pmset        # pmset only
+defaults write com.lockekk.sleeppy sleepMethod applescript  # Apple events only
+defaults write com.lockekk.sleeppy sleepMethod auto         # the default
 ```
 
-It's read at launch, so quit and reopen Sleepy after changing it.
+It's read at launch, so quit and reopen Sleeppy after changing it.
 
 ## The App Store build
 
-Sleepy runs sandboxed with no exceptions at all — `IOPMSleepSystem` is reachable
+Sleeppy runs sandboxed with no exceptions at all — `IOPMSleepSystem` is reachable
 from inside the App Sandbox, which grants every app the `RootDomainUserClient`
 it needs. So the store build's entitlements file is a single key, there is no
 consent prompt, and nothing about how the app works has to change.
@@ -159,33 +204,148 @@ measured on both sides of the sandbox and the one thing that doesn't survive it
 Build one to see for yourself:
 
 ```bash
-ENTITLEMENTS=Resources/SleepyMAS.entitlements make app
+ENTITLEMENTS=Resources/SleeppyMAS.entitlements make app
 ```
 
 A sandboxed build gets its own container: its preferences start empty, its sleep
-history is separate, and `defaults write com.sleepy.app …` won't reach it.
+history is separate, and `defaults write com.lockekk.sleeppy …` won't reach it.
 
 To find out whether some other system reading survives the sandbox, sign a
-throwaway bundle with `Resources/SleepyMAS.entitlements` and have it *read* and
+throwaway bundle with `Resources/SleeppyMAS.entitlements` and have it *read* and
 print. Never have a probe call `IOPMSleepSystem` or run `pmset sleepnow`.
+
+### The submission package
+
+`./scripts/build_mas.sh` builds the signed `.pkg` App Store Connect wants, and
+needs a Mac App Store provisioning profile that it will not create for you.
+Register an App ID for `com.lockekk.sleeppy`, make a profile against it, and keep
+the download at `~/.config/sleeppy/Sleeppy_Mac_App_Store.provisionprofile`,
+owner-only:
+
+```bash
+mkdir -p ~/.config/sleeppy && chmod 700 ~/.config/sleeppy
+mv ~/Downloads/Sleeppy_Mac_App_Store.provisionprofile ~/.config/sleeppy/
+chmod 600 ~/.config/sleeppy/Sleeppy_Mac_App_Store.provisionprofile
+```
+
+`0600` on the file and `0700` on the directory: the profile carries your legal
+name, and the default `umask` would leave both world-readable on a shared Mac.
+
+Take the profile type seriously. A Mac App Store *distribution* profile downloads
+as `.provisionprofile`; a development one downloads as `.mobileprovision` and
+carries `get-task-allow`. The development profile will build a package that signs
+cleanly and is then refused at upload — a slow way to learn you picked the wrong
+row in the portal.
+
+```bash
+PROFILE=~/.config/sleeppy/Sleeppy_Mac_App_Store.provisionprofile ./run_task.sh 3
+```
+
+Not in the repository, and not in `~/Downloads` or on an external volume. A
+profile embeds the Apple Distribution certificate, whose subject is the member's
+legal name — the one thing `scripts/build_mas.sh` reads the team ID off the
+certificate to avoid committing. `.gitignore` refuses `*.mobileprovision`,
+`*.provisionprofile`, `*.p8`, `*.p12` and `*.cer` so it cannot happen by
+accident. A download folder on a removable disk is the other failure: the build
+takes a path, and an unmounted volume turns a working build into a confusing one.
+
+The file is not a credential — it carries no private key — so losing it costs
+nothing. It expires yearly and regenerates from the portal in a minute.
+
+`SKIP_PROFILE=1` builds a package without one. That checks the pipeline and will
+not upload.
+
+### Uploading to App Store Connect
+
+Not a `run_task.sh` task, and not part of the build. The runner is for building,
+running and installing during development, and it gets invoked casually — an
+upload pushes work outward to Apple and should never fire as a side effect of
+something else. It lives here instead, as a command you type on purpose.
+
+It needs an App Store Connect API key: Users and Access ▸ Integrations ▸ App
+Store Connect API ▸ **+**, role App Manager. The `.p8` is offered exactly once
+and Apple keeps no copy, so save it on the spot:
+
+```bash
+mkdir -p ~/.appstoreconnect/private_keys
+chmod 700 ~/.appstoreconnect ~/.appstoreconnect/private_keys
+mv ~/Downloads/AuthKey_<key-id>.p8 ~/.appstoreconnect/private_keys/
+chmod 600 ~/.appstoreconnect/private_keys/AuthKey_<key-id>.p8
+```
+
+That directory is one of the few `altool` and `notarytool` search by default, so
+the key needs no path on the command line — only its ID. The **Key ID** is the
+`<key-id>` in the filename; the **Issuer ID** is the UUID at the top of the
+Integrations page, and belongs to the account rather than the key.
+
+```bash
+xcrun altool --upload-app -f build/Sleeppy.pkg -t macos \
+    --apiKey <key-id> --apiIssuer <issuer-id>
+```
+
+Transporter, from the Mac App Store, does the same thing by drag and drop.
+
+Then wait. Processing takes 5–30 minutes before the build appears under the
+version in App Store Connect, and a build that uploaded cleanly can still be
+rejected during processing — watch for the email rather than assuming.
+
+Unlike the provisioning profile, **the `.p8` is a real credential**: a private
+key granting API access to the account, unrecoverable if lost. `.gitignore`
+refuses `*.p8`, and it has no business anywhere near the repository or a shared
+volume.
 
 ## Releasing
 
-Needs an Apple Developer Program membership: a **Developer ID Application**
-certificate in the keychain, and a notarytool keychain profile created once
-with
+Two paths produce a DMG and they are not interchangeable:
+
+| | notarizes | good for |
+|---|---|---|
+| `./run_task.sh 2` | no | machines you own |
+| `make dmg` | yes, and staples | anyone |
+
+The runner's version skips notarization on purpose. `run_task.sh` is for
+building, running and installing while developing, and it gets invoked casually;
+notarization is a release step that goes out to Apple and waits, so it belongs to
+a command typed deliberately. the automatic environment check therefore does not look for
+notary credentials — no task it runs needs them.
+
+Do not hand the runner's DMG to anyone else. It is signed but not notarized, so
+a Mac that downloads it shows a dialog saying the app cannot be verified and may
+contain malware, and since macOS 15 the right-click ▸ Open shortcut is gone — the
+only way through is System Settings ▸ Privacy & Security ▸ Open Anyway. Copied
+without a quarantine flag (USB, `scp`) it opens quietly, which is exactly why it
+is useful for a second machine of your own and useless for distribution.
+
+Releasing properly needs an Apple Developer Program membership: a **Developer ID
+Application** certificate in the keychain, and a notarytool keychain profile
+created once with
 
 ```bash
-xcrun notarytool store-credentials "sleepy-notary" \
+xcrun notarytool store-credentials "sleeppy-notary" \
     --apple-id <your-apple-id> --team-id <your-team-id>
 ```
 
 (the password it asks for is an [app-specific
-password](https://account.apple.com), not your Apple ID password). Then:
+password](https://account.apple.com), not your Apple ID password).
+
+If you already have an App Store Connect API key — see *Uploading to App Store
+Connect* above — use that instead and skip the app-specific password entirely:
+
+```bash
+xcrun notarytool store-credentials "sleeppy-notary" \
+    --key ~/.appstoreconnect/private_keys/AuthKey_<key-id>.p8 \
+    --key-id <key-id> --issuer <issuer-id>
+```
+
+One credential rather than two, and it is revocable from App Store Connect
+rather than tied to an Apple ID password. Either way `xcrun notarytool history`
+reports whether the profile exists before `make dmg` needs it.
+
+Then:
 
 ```bash
 # bump VERSION first
-make dmg     # → build/Sleepy.dmg, signed, notarized and stapled
+make dmg     # → build/Sleeppy.dmg, signed, notarized and stapled
 ```
 
 The script fails loudly rather than shipping a half-signed artifact: a
@@ -198,7 +358,7 @@ distribute one.
 Verify a build with:
 
 ```bash
-spctl -a -vv build/Sleepy.app
+spctl -a -vv build/Sleeppy.app
 # want: accepted, source=Notarized Developer ID
 ```
 

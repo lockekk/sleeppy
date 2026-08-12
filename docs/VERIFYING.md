@@ -1,4 +1,4 @@
-# Verifying Sleepy on a Mac
+# Verifying Sleeppy on a Mac
 
 All of this was written on a Linux box, where a macOS-only SwiftPM package
 cannot compile. It has since been built on a Mac, and section 0 passes — but
@@ -148,7 +148,7 @@ Wake Reason: "smc.sysState.Wake(0x70070000) enet SMC.OutboxNotEmpty
 A Wake on LAN magic packet, with no wake type at all to go with it. Until `enet`
 was added to the network reasons this classified as `.unknown` and was therefore
 *watched* — so a Mac woken remotely in order to be worked on was a candidate for
-being put straight back to sleep two minutes later. That is now a test
+being put straight back to sleep a minute later. That is now a test
 (`testEthernetMagicPacketWakeIsNetworkNotUnknown`), but the live behaviour is
 still worth confirming: wake this Mac with a magic packet, leave it alone, and
 **expect no countdown, ever**.
@@ -168,7 +168,7 @@ over from the interrupted one.
 
 ## 3f. Remote logins are not slept on
 
-**Keep remote logins connected** is on by default. Confirm it is checked.
+**Keep awake during SSH sessions** is on by default. Confirm it is checked.
 
 The detection half is confirmed working: on an Apple Silicon Mac with one SSH
 session open, `SystemRemoteSessionMonitor` returned exactly that session and
@@ -216,8 +216,8 @@ Events. Only the first should ever run.
 ### 4a. Each route works on a normal build
 
 ```bash
-defaults write com.sleepy.app sleepMethod iokit
-# quit Sleepy, relaunch it, click the moon
+defaults write com.lockekk.sleeppy sleepMethod iokit
+# quit Sleeppy, relaunch it, click the moon
 ```
 
 **Expect:** sleeps, no prompt of any kind. **This is the one that matters** — it
@@ -226,59 +226,59 @@ that has never been watched working. If it fails, `auto` would have silently
 fallen through to `pmset` and you would never have known.
 
 ```bash
-defaults write com.sleepy.app sleepMethod pmset
+defaults write com.lockekk.sleeppy sleepMethod pmset
 # quit, relaunch, click the moon
 ```
 
 **Expect:** sleeps as always, no prompt of any kind.
 
 ```bash
-defaults write com.sleepy.app sleepMethod applescript
+defaults write com.lockekk.sleeppy sleepMethod applescript
 # quit, relaunch, click the moon
 ```
 
-**Expect:** a consent dialog — *"Sleepy wants to control System Events"* — the
-first time only. Allow it, and the Mac sleeps. Sleepy then appears under
+**Expect:** a consent dialog — *"Sleeppy wants to control System Events"* — the
+first time only. Allow it, and the Mac sleeps. Sleeppy then appears under
 **System Settings ▸ Privacy & Security ▸ Automation**.
 
 Then check the failure path, because it's the one users will hit years later:
 turn that switch **off** in System Settings and click the moon again.
 
-**Expect:** an alert reading *"Sleepy isn't allowed to control System Events.
-Turn Sleepy on in System Settings ▸ Privacy & Security ▸ Automation."*
+**Expect:** an alert reading *"Sleeppy isn't allowed to control System Events.
+Turn Sleeppy on in System Settings ▸ Privacy & Security ▸ Automation."*
 
 To test the first-run prompt again from scratch:
 
 ```bash
-tccutil reset AppleEvents com.sleepy.app
+tccutil reset AppleEvents com.lockekk.sleeppy
 ```
 
 Put the default back when you're done:
 
 ```bash
-defaults write com.sleepy.app sleepMethod auto
+defaults write com.lockekk.sleeppy sleepMethod auto
 ```
 
 ### 4b. The sandbox question — **answered 2026-08-12**
 
 `iokit` slept an Apple Silicon Mac running macOS 26.5.2 from a build signed with
-`Resources/SleepyMAS.entitlements` and nothing else. No consent prompt, no
+`Resources/SleeppyMAS.entitlements` and nothing else. No consent prompt, no
 subprocess, no root. The sandboxed build recorded the sleep in its own
 container, and with the method forced to `iokit` no fallback is constructed, so
 `IOPMSleepSystem` is the only thing that can have done it. `docs/APP_STORE.md`
 carries the reasoning; this section is kept as the way to reproduce it.
 
 ```bash
-ENTITLEMENTS=Resources/SleepyMAS.entitlements make app
-codesign -d --entitlements - build/Sleepy.app     # confirm app-sandbox = true
-open build/Sleepy.app
+ENTITLEMENTS=Resources/SleeppyMAS.entitlements make app
+codesign -d --entitlements - build/Sleeppy.app     # confirm app-sandbox = true
+open build/Sleeppy.app
 ```
 
 A sandboxed build has its own container, so it does **not** read
-`defaults write com.sleepy.app …`. Its preferences live here:
+`defaults write com.lockekk.sleeppy …`. Its preferences live here:
 
 ```bash
-defaults write ~/Library/Containers/com.sleepy.app/Data/Library/Preferences/com.sleepy.app.plist \
+defaults write ~/Library/Containers/com.lockekk.sleeppy/Data/Library/Preferences/com.lockekk.sleeppy.plist \
     sleepMethod pmset
 ```
 
@@ -301,17 +301,17 @@ address, and a store build will never have one.
 
 ### 4c. The sandbox diff, without signing a throwaway probe
 
-`Sleepy probe` reads the same three sources the app does and prints what they
+`Sleeppy probe` reads the same three sources the app does and prints what they
 returned. It lives inside the bundle, so running it out of a sandboxed bundle
 and out of a normal one is the whole experiment `docs/APP_STORE.md` had to sign
 a one-off binary for:
 
 ```bash
 ARCHS="arm64" make app
-build/Sleepy.app/Contents/MacOS/Sleepy probe --json > /tmp/plain.json
+build/Sleeppy.app/Contents/MacOS/Sleeppy probe --json > /tmp/plain.json
 
-ENTITLEMENTS=Resources/SleepyMAS.entitlements ARCHS="arm64" ./scripts/build_app.sh
-build/Sleepy.app/Contents/MacOS/Sleepy probe --json > /tmp/sandboxed.json
+ENTITLEMENTS=Resources/SleeppyMAS.entitlements ARCHS="arm64" ./scripts/build_app.sh
+build/Sleeppy.app/Contents/MacOS/Sleeppy probe --json > /tmp/sandboxed.json
 
 diff /tmp/plain.json /tmp/sandboxed.json
 ```
@@ -350,7 +350,7 @@ Everything here except §6c is safe to run at any time and sleeps nothing, so it
 is the part an agent can drive unattended.
 
 ```bash
-B=build/Sleepy.app/Contents/MacOS/Sleepy
+B=build/Sleeppy.app/Contents/MacOS/Sleeppy
 ```
 
 ### 6a. Reading (confirmed working)
@@ -397,7 +397,7 @@ have declined.
 it. Everything above is inert; this is not.
 
 ```bash
-open build/Sleepy.app      # the CLI drives the running app, so it must be up
+open build/Sleeppy.app      # the CLI drives the running app, so it must be up
 $B sleep --countdown 30
 ```
 

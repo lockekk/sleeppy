@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// The reports take their readings as values, so the verdict a live machine
 /// would produce can be checked without putting the machine into that state.

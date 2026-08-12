@@ -1,5 +1,5 @@
 import AppKit
-import SleepyCore
+import SleeppyCore
 
 /// A small settings window, built in code — two fields and a checkbox do not
 /// justify a nib, and this way the whole UI is greppable.
@@ -13,12 +13,14 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private let countdownStepper = NSStepper()
     private let quietField = NSTextField()
     private let quietStepper = NSStepper()
+    // Reads as one sentence with the cooldown field sitting inside it:
+    // "Sleep again if no action for [60] seconds after a wake".
     private let autoSleepCheckbox = NSButton(
-        checkboxWithTitle: "Sleep again after an accidental wake", target: nil, action: nil)
+        checkboxWithTitle: "Sleep again if no action for", target: nil, action: nil)
     private let cooldownField = NSTextField()
     private let cooldownStepper = NSStepper()
     private let remoteSessionCheckbox = NSButton(
-        checkboxWithTitle: "Keep remote logins connected", target: nil, action: nil)
+        checkboxWithTitle: "Keep awake during SSH sessions", target: nil, action: nil)
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
 
     private lazy var secondsFormatter: NumberFormatter = {
@@ -39,12 +41,18 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Sleepy Preferences"
+        window.title = "Sleeppy Preferences"
         window.isReleasedWhenClosed = false
         super.init(window: window)
 
         window.delegate = self
-        window.contentView = buildContentView()
+        let content = buildContentView()
+        window.contentView = content
+        // Sized from the controls rather than from a number typed above. The
+        // window used to carry three paragraphs explaining itself, and the
+        // fixed 460×360 was cut to fit them; with those gone, anything hardcoded
+        // is empty space under the last checkbox.
+        window.setContentSize(content.fittingSize)
         window.center()
     }
 
@@ -82,54 +90,44 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         launchAtLoginCheckbox.target = self
         launchAtLoginCheckbox.action = #selector(launchAtLoginToggled)
 
+        // The wake setting is one sentence with its number inside it, rather
+        // than a checkbox and a separate "If untouched for:" row underneath.
+        // Split across two rows the field read as a setting in its own right,
+        // and had to be greyed out to say otherwise.
+        let autoSleepRow = NSStackView(views: [
+            autoSleepCheckbox, cooldownField, cooldownStepper, label("seconds after a wake"),
+        ])
+        autoSleepRow.orientation = .horizontal
+        autoSleepRow.spacing = 6
+        autoSleepRow.translatesAutoresizingMaskIntoConstraints = false
+
         let grid = NSGridView(views: [
             [label("Wait before sleeping:"), row(countdownField, countdownStepper), label("seconds")],
             [label("Then mouse still for:"), row(quietField, quietStepper), label("seconds")],
-            [NSGridCell.emptyContentView, autoSleepCheckbox, NSGridCell.emptyContentView],
-            [label("If untouched for:"), row(cooldownField, cooldownStepper), label("seconds")],
-            [NSGridCell.emptyContentView, remoteSessionCheckbox, NSGridCell.emptyContentView],
-            [NSGridCell.emptyContentView, launchAtLoginCheckbox, NSGridCell.emptyContentView],
+            [autoSleepRow, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
+            [remoteSessionCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
+            [launchAtLoginCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
         ])
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.rowSpacing = 12
         grid.columnSpacing = 8
-        grid.column(at: 0).xPlacement = .trailing
-        // Let the checkbox labels run past the narrow "seconds" column instead
-        // of being clipped by it.
-        for checkboxRow in [2, 4, 5] {
-            grid.mergeCells(inHorizontalRange: NSRange(location: 1, length: 2),
-                            verticalRange: NSRange(location: checkboxRow, length: 1))
+        grid.column(at: 0).xPlacement = .leading
+        // The full-width rows start at the left edge with everything else, and
+        // span all three columns so their text is not clipped by the narrow
+        // "seconds" column.
+        for spanningRow in [2, 3, 4] {
+            grid.mergeCells(inHorizontalRange: NSRange(location: 0, length: 3),
+                            verticalRange: NSRange(location: spanningRow, length: 1))
         }
-
-        let explanation = NSTextField(wrappingLabelWithString:
-            "Clicking the menu bar icon waits out the countdown, then holds off "
-            + "until the mouse has stopped moving — so a hand still on the mouse "
-            + "can’t wake the Mac straight back up.\n\n"
-            + "After a wake that a keyboard or mouse could have caused, Sleepy "
-            + "watches for a while: touch anything at all and it stands down, "
-            + "otherwise it puts the Mac back to sleep. A wake from the lid, the "
-            + "power button or the network is left alone.\n\n"
-            + "Somebody logged in over SSH is working without touching this "
-            + "keyboard, so Sleepy checks: a click asks you to confirm first, "
-            + "and an automatic sleep stands down entirely. Screen sharing "
-            + "opens no terminal, so it can’t be seen this way.")
-        explanation.translatesAutoresizingMaskIntoConstraints = false
-        explanation.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        explanation.textColor = .secondaryLabelColor
 
         let content = NSView()
         content.addSubview(grid)
-        content.addSubview(explanation)
 
         NSLayoutConstraint.activate([
             grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
             grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            grid.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -20),
-
-            explanation.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 18),
-            explanation.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            explanation.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            explanation.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
         ])
         return content
     }
@@ -239,7 +237,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             alert.alertStyle = .warning
             alert.messageText = "Couldn’t change the login item."
             alert.informativeText = error.localizedDescription
-                + "\n\nThis usually means Sleepy is running from an unsigned build "
+                + "\n\nThis usually means Sleeppy is running from an unsigned build "
                 + "or from somewhere other than the Applications folder."
             alert.addButton(withTitle: "OK")
             alert.beginSheetModal(for: window!)

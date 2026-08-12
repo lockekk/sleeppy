@@ -1,5 +1,5 @@
 import AppKit
-import SleepyCore
+import SleeppyCore
 
 /// The menu bar item: icon, countdown readout, and the click that arms it.
 final class StatusItemController: NSObject {
@@ -49,7 +49,7 @@ final class StatusItemController: NSObject {
     private static var icon: NSImage? {
         let image = NSImage(
             systemSymbolName: "moon.zzz.fill",
-            accessibilityDescription: "Sleepy"
+            accessibilityDescription: "Sleeppy"
         )
         // Template mode is what makes it invert correctly in dark mode and when
         // the menu bar item is selected.
@@ -75,9 +75,9 @@ final class StatusItemController: NSObject {
 
         menu.addItem(.separator())
         menu.addItem(withTitle: "Preferences…", action: #selector(openPreferences), keyEquivalent: ",")
-        menu.addItem(withTitle: "About Sleepy", action: #selector(about), keyEquivalent: "")
+        menu.addItem(withTitle: "About Sleeppy", action: #selector(about), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Sleepy", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Sleeppy", action: #selector(quit), keyEquivalent: "q")
 
         menu.items.forEach { item in
             if item.action != nil { item.target = self }
@@ -158,7 +158,17 @@ final class StatusItemController: NSObject {
 
     @objc private func about() {
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(nil)
+        // The standard panel writes "Version 1.0.0 (100)". The bracketed half is
+        // CFBundleVersion — a number made by deleting the dots from the version,
+        // which means nothing to anyone reading it. The key still has to exist
+        // in the bundle, since the App Store uses it to tell two uploads apart;
+        // it just has no business on screen.
+        //
+        // `.version` is that bracketed build number. `.applicationVersion` is
+        // the "1.0.0" beside it, and blanking that one instead leaves the panel
+        // falling back to CFBundleVersion — "Version 100", which is worse than
+        // what it replaced.
+        NSApp.orderFrontStandardAboutPanel(options: [.version: ""])
     }
 
     @objc private func quit() {
@@ -218,7 +228,7 @@ final class StatusItemController: NSObject {
         switch phase {
         case .idle:
             setTitle("")
-            button.toolTip = "Sleepy — click to sleep"
+            button.toolTip = "Sleeppy — click to sleep"
             actionItem.title = "Sleep Now"
             cancelItem.isHidden = true
 
@@ -242,11 +252,11 @@ final class StatusItemController: NSObject {
             cancelItem.isHidden = false
 
         case let .paused(remaining):
-            // Brackets and a dimmed colour rather than a pause glyph: the
-            // readout keeps saying what it was saying, visibly held. Never red —
-            // nothing is imminent while it is paused.
+            // A dimmed colour rather than brackets or a pause glyph: the readout
+            // keeps saying what it was saying, visibly held. Never red — nothing
+            // is imminent while it is paused.
             let held = remaining > 0 ? "\(Self.displayedSeconds(remaining))" : "·"
-            setTitle(" (\(held))", color: .secondaryLabelColor)
+            setTitle(" \(held)", color: .secondaryLabelColor)
             button.toolTip = "Paused — click to continue"
             actionItem.title = "Continue Sleep"
             cancelItem.isHidden = false

@@ -40,7 +40,7 @@ public final class WakeWatcher {
         }
 
         public static let `default` = Config(
-            isEnabled: false, cooldown: 120, protectsRemoteSessions: true)
+            isEnabled: false, cooldown: 60, protectsRemoteSessions: true)
     }
 
     /// The events that did the waking land around the notification rather than

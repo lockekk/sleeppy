@@ -1,12 +1,12 @@
 #!/bin/bash
 #
-# Builds Sleepy.app from the SwiftPM package.
+# Builds Sleeppy.app from the SwiftPM package.
 #
 #     ./scripts/build_app.sh            # universal (arm64 + x86_64)
 #     VERSION=1.2.0 ./scripts/build_app.sh
 #     ARCHS="arm64" ./scripts/build_app.sh    # host-only, faster for testing
 #
-# Output: build/Sleepy.app — unsigned. scripts/deploy_macos.sh signs, notarizes
+# Output: build/Sleeppy.app — unsigned. scripts/deploy_macos.sh signs, notarizes
 # and packages it.
 
 set -euo pipefail
@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO_ROOT="$PWD"
 
-APP_NAME="Sleepy"
+APP_NAME="Sleeppy"
 
 # The VERSION file is the single source of truth; the env var overrides it for
 # one-off builds. Read with a default so `set -e` can't abort here on a
@@ -72,7 +72,7 @@ printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 # deploy_macos.sh re-signs over this with Developer ID.
 #
 # ENTITLEMENTS is how a sandboxed test build is made:
-#     ENTITLEMENTS=Resources/SleepyMAS.entitlements ./scripts/build_app.sh
+#     ENTITLEMENTS=Resources/SleeppyMAS.entitlements ./scripts/build_app.sh
 sign_args=(--force --sign -)
 if [ -n "${ENTITLEMENTS:-}" ]; then
     if [ ! -f "$ENTITLEMENTS" ]; then

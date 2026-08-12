@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// The coordinator takes time and mouse-idle age as arguments, so a whole
 /// sleep sequence runs here in microseconds and never touches the real Mac.

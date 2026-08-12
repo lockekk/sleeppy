@@ -1,5 +1,5 @@
 import AppKit
-import SleepyCore
+import SleeppyCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var driver: SleepDriver!
     private var wakeWatcher: WakeWatcher!
     private var preferencesWindow: PreferencesWindowController?
-    /// Timing handed in by `Sleepy sleep --countdown … --quiet …`, in force for
+    /// Timing handed in by `Sleeppy sleep --countdown … --quiet …`, in force for
     /// one sequence only. Nil the rest of the time, which is every click.
     private var configOverride: SleepCoordinator.Config?
 
@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - The command line, arriving as a URL
 
-    /// `Sleepy sleep` and `Sleepy cancel` reach the app here.
+    /// `Sleeppy sleep` and `Sleeppy cancel` reach the app here.
     ///
     /// The CLI hands the request over rather than sleeping in its own process,
     /// so there is one countdown rather than two racing, the menu bar shows it
@@ -209,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentSleepFailure(_ error: Error) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Sleepy couldn’t put this Mac to sleep."
+        alert.messageText = "Sleeppy couldn’t put this Mac to sleep."
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: "OK")
         // An accessory app is never frontmost, so the alert would otherwise

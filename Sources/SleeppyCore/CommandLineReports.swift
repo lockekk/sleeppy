@@ -9,7 +9,7 @@ public enum SecondsFormatter {
     }
 }
 
-/// What Sleepy's own readers see right now, and what a click would therefore
+/// What Sleeppy's own readers see right now, and what a click would therefore
 /// do about it.
 ///
 /// The readings are passed in rather than taken, so the interesting part — the
@@ -223,7 +223,7 @@ public struct DryRunReport: Equatable {
     }
 }
 
-/// How Sleepy is set up and whether it is running.
+/// How Sleeppy is set up and whether it is running.
 ///
 /// Deliberately not the live countdown: reading that would mean asking the
 /// running app across a channel that does not exist yet, and inventing one to
@@ -273,7 +273,7 @@ public struct StatusReport: Equatable {
         ]
         if !isRunning {
             lines.append("")
-            lines.append("`Sleepy sleep` needs the app running. `Sleepy sleep --dry-run` does not.")
+            lines.append("`Sleeppy sleep` needs the app running. `Sleeppy sleep --dry-run` does not.")
         }
         return lines.joined(separator: "\n")
     }

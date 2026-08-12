@@ -1,9 +1,9 @@
-# Sleepy
+# Sleeppy
 
 A menu bar app that puts your Mac to sleep **after you've actually stopped touching it**.
 
 <p align="center">
-  <img src="docs/icon.png" alt="Sleepy" width="128">
+  <img src="docs/icon.png" alt="Sleeppy" width="128">
 </p>
 
 ## The problem
@@ -14,7 +14,7 @@ last bit of movement lands in the middle of the sleep transition and the Mac
 wakes straight back up. You end up doing it two or three times, or closing the
 lid instead.
 
-Sleepy replaces that one menu item with a sleep that waits its turn.
+Sleeppy replaces that one menu item with a sleep that waits its turn.
 
 ## What it does
 
@@ -52,12 +52,12 @@ Both delays are configurable in Preferences, along with launch at login.
 
 A knocked desk, a cat, a brushed trackpad — the Mac wakes exactly as if you had
 sat down, and then stays awake all night. Turn on **Sleep again after an
-accidental wake** in Preferences and Sleepy watches the wakes that a keyboard or
+accidental wake** in Preferences and Sleeppy watches the wakes that a keyboard or
 mouse could have caused:
 
 - **Touch anything at all** — a key, a click, a nudge of the mouse — and it
   stands down for good. Somebody is evidently here.
-- **Touch nothing for the whole cooldown** (2 minutes by default) and it runs
+- **Touch nothing for the whole cooldown** (1 minute by default) and it runs
   the normal sleep sequence and puts the Mac back.
 
 Wakes it can attribute to the lid, the power button, the power adapter, a
@@ -74,7 +74,7 @@ and the ordinary countdown starts, which is your last chance to catch it.
 
 ## Sleep history
 
-Sleepy logs how long each sleep actually took, so you can see what the waiting
+Sleeppy logs how long each sleep actually took, so you can see what the waiting
 is buying you. The right-click menu shows the headline, and **Sleep History**
 breaks it down:
 
@@ -107,8 +107,8 @@ blob in the app's own preferences, and **Clear History** removes it.
 
 ## Install
 
-Download the DMG from [Releases](https://github.com/lockekk/sleepy/releases),
-drag Sleepy to Applications, and launch it. It's signed and notarized, so it
+Download the DMG from [Releases](https://github.com/lockekk/sleeppy/releases),
+drag Sleeppy to Applications, and launch it. It's signed and notarized, so it
 opens without any Gatekeeper detour.
 
 There's no Dock icon and no window — look for the moon in the menu bar.
@@ -119,13 +119,13 @@ To build it from source instead, see [BUILD.md](BUILD.md).
 
 ## Permissions
 
-**Sleepy asks for nothing.** No Accessibility, no Input Monitoring, no
+**Sleeppy asks for nothing.** No Accessibility, no Input Monitoring, no
 Automation, no sandbox exceptions, no network access.
 
 It detects mouse movement with
 [`CGEventSource.secondsSinceLastEventType`](https://developer.apple.com/documentation/coregraphics/cgeventsource/1454615-secondssincelasteventtype),
 which reports *when* the last mouse event arrived but never what it was — so
-Sleepy sees movement in every app without becoming an input monitor. The wake
+Sleeppy sees movement in every app without becoming an input monitor. The wake
 watch asks the same API about the keyboard as well, and gets the same kind of
 answer: that a key was pressed at some point, never which one.
 

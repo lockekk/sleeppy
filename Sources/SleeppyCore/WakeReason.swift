@@ -58,7 +58,7 @@ public enum WakeReason: Equatable {
         return .unknown
     }
 
-    /// How this reads in `Sleepy probe` output and in JSON. Stable strings: a
+    /// How this reads in `Sleeppy probe` output and in JSON. Stable strings: a
     /// script matching on them should not have to be rewritten because the
     /// prose around them changed.
     public var label: String {

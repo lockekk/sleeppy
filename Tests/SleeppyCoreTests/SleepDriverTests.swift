@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// Drives `SleepDriver.tick()` by hand against a fake clock, a fake mouse and a
 /// sleeper that records instead of sleeping — so the full arm → count → settle
@@ -33,7 +33,7 @@ final class SleepDriverTests: XCTestCase {
     }
 
     private func makeHistory() -> SleepHistory {
-        let suite = "sleepy.driver.tests.\(UUID().uuidString)"
+        let suite = "sleeppy.driver.tests.\(UUID().uuidString)"
         historySuites.append(suite)
         return SleepHistory(defaults: UserDefaults(suiteName: suite)!)
     }

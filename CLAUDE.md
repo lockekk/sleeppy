@@ -1,10 +1,10 @@
-# Working on Sleepy
+# Working on Sleeppy
 
 ## Build and test
 
 ```bash
 swift test          # the whole suite — fast, no GUI, nothing sleeps
-make app            # build/Sleepy.app: universal, ad-hoc signed, runnable
+make app            # build/Sleeppy.app: universal, ad-hoc signed, runnable
 ./run_task.sh       # menu for everything else: sandboxed builds, DMG, state
 ```
 
@@ -20,20 +20,20 @@ carries nothing a developer needs.
 Two targets, split so the interesting part can be tested without a running
 `NSApplication`:
 
-- **`SleepyCore`** — the state machine and the system interfaces it talks to.
+- **`SleeppyCore`** — the state machine and the system interfaces it talks to.
   No AppKit. Everything takes its clock and its system readings by injection,
   so tests drive whole sequences on a fake clock in microseconds.
-- **`Sleepy`** — the AppKit shell: status item, preferences window, alerts.
+- **`Sleeppy`** — the AppKit shell: status item, preferences window, alerts.
 
-Anything with a decision worth testing belongs in `SleepyCore` behind a
+Anything with a decision worth testing belongs in `SleeppyCore` behind a
 protocol. `WakeReasonReading`, `InputActivityMonitoring`,
 `RemoteSessionDetecting` and `SystemSleeping` all exist for that reason, and
 each has a fake in the tests rather than a live system call.
 
 The command line follows the same split: `CommandLineOptions.swift` and
 `CommandLineReports.swift` are pure — argv in, values out, no IO — and
-`Sources/Sleepy/CommandLineRunner.swift` is the part that reads the machine and
-prints. A `sleep` is handed to the running app over the `sleepy://` URL scheme
+`Sources/Sleeppy/CommandLineRunner.swift` is the part that reads the machine and
+prints. A `sleep` is handed to the running app over the `sleeppy://` URL scheme
 rather than performed in the CLI process, so there is one countdown rather than
 two racing and the sleep happens inside the signed bundle, which is the only
 place the sandbox grant behind `IOPMSleepSystem` applies.
@@ -52,22 +52,22 @@ What to do instead:
 - To check a reader against live machine state, run the CLI:
 
   ```bash
-  build/Sleepy.app/Contents/MacOS/Sleepy probe --json
-  build/Sleepy.app/Contents/MacOS/Sleepy sleep --dry-run --countdown 2 --quiet 1
+  build/Sleeppy.app/Contents/MacOS/Sleeppy probe --json
+  build/Sleeppy.app/Contents/MacOS/Sleeppy sleep --dry-run --countdown 2 --quiet 1
   ```
 
   `probe` and `status` only read. `--dry-run` runs both stages against the real
   clock and the real mouse and swaps out only the last step, so it exercises the
   whole sequence and sleeps nothing. These are the agent-safe surface; prefer
   them to a throwaway test.
-- **`Sleepy sleep` without `--dry-run` really sleeps the Mac.** Never run it,
+- **`Sleeppy sleep` without `--dry-run` really sleeps the Mac.** Never run it,
   and never suggest it to verify a change. It refuses while somebody is logged
   in remotely, but do not lean on that — check `probe` first and leave the live
   path to a human, as `docs/VERIFYING.md` §6c says.
 - The behaviour that genuinely needs a Mac and a human is written down in
   `docs/VERIFYING.md`. Add to that document rather than improvising a check.
 - To find out whether a system reading survives the App Sandbox, sign a throwaway
-  bundle with `Resources/SleepyMAS.entitlements` and have it *read* and print.
+  bundle with `Resources/SleeppyMAS.entitlements` and have it *read* and print.
   Never have a probe call `IOPMSleepSystem` or run `pmset sleepnow`.
   `docs/APP_STORE.md` records what that method has already established.
 

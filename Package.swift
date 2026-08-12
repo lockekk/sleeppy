@@ -1,21 +1,21 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// Sleepy is split in two so the interesting part can be tested without a
-// running NSApplication: SleepyCore holds the state machine and the system
-// interfaces it talks to, Sleepy is the AppKit shell that drives it.
+// Sleeppy is split in two so the interesting part can be tested without a
+// running NSApplication: SleeppyCore holds the state machine and the system
+// interfaces it talks to, Sleeppy is the AppKit shell that drives it.
 let package = Package(
-    name: "Sleepy",
+    name: "Sleeppy",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name: "SleepyCore"),
+        .target(name: "SleeppyCore"),
         .executableTarget(
-            name: "Sleepy",
-            dependencies: ["SleepyCore"]
+            name: "Sleeppy",
+            dependencies: ["SleeppyCore"]
         ),
         .testTarget(
-            name: "SleepyCoreTests",
-            dependencies: ["SleepyCore"]
+            name: "SleeppyCoreTests",
+            dependencies: ["SleeppyCore"]
         ),
     ]
 )

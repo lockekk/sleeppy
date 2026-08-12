@@ -1,5 +1,5 @@
 import XCTest
-@testable import SleepyCore
+@testable import SleeppyCore
 
 /// The two string rules the monitor turns on. The readers themselves talk to
 /// `utmpx` and IOKit, which cannot be faked out from here — what is pinned down

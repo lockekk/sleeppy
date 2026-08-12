@@ -1,15 +1,15 @@
 import AppKit
 import QuartzCore
-import SleepyCore
+import SleeppyCore
 
-/// Runs everything `Sleepy <command>` can do, and returns the process exit
-/// code. The decisions live in `SleepyCore`; this is the part that reads the
+/// Runs everything `Sleeppy <command>` can do, and returns the process exit
+/// code. The decisions live in `SleeppyCore`; this is the part that reads the
 /// machine, prints, and talks to the running app.
 enum CommandLineRunner {
-    static let bundleIdentifier = "com.sleepy.app"
+    static let bundleIdentifier = "com.lockekk.sleeppy"
     /// The scheme registered in Info.plist. A real sleep is handed to the
     /// running app through this rather than performed here — see `runSleep`.
-    static let urlScheme = "sleepy"
+    static let urlScheme = "sleeppy"
 
     enum ExitCode {
         static let ok: Int32 = 0
@@ -20,7 +20,7 @@ enum CommandLineRunner {
         static let notRunning: Int32 = 5
     }
 
-    static func run(_ command: SleepyCommand) -> Int32 {
+    static func run(_ command: SleeppyCommand) -> Int32 {
         switch command {
         case .runApp:
             // Handled by main.swift, which has to stay on the main thread and
@@ -90,9 +90,9 @@ enum CommandLineRunner {
         if options.dryRun { return runDryRun(options) }
 
         guard let app = otherRunningInstances.first else {
-            fail("Sleepy is not running, so there is nothing to drive.",
-                 hint: "Launch it with `open build/Sleepy.app`, or rehearse with "
-                     + "`Sleepy sleep --dry-run`.")
+            fail("Sleeppy is not running, so there is nothing to drive.",
+                 hint: "Launch it with `open build/Sleeppy.app`, or rehearse with "
+                     + "`Sleeppy sleep --dry-run`.")
             return ExitCode.notRunning
         }
 
@@ -108,7 +108,7 @@ enum CommandLineRunner {
         ]
 
         guard let url = components.url, NSWorkspace.shared.open(url) else {
-            fail("Could not hand the request to Sleepy (pid \(app.processIdentifier)).")
+            fail("Could not hand the request to Sleeppy (pid \(app.processIdentifier)).")
             return ExitCode.failed
         }
 
@@ -117,7 +117,7 @@ enum CommandLineRunner {
         } else {
             print("Armed. \(SecondsFormatter.string(options.countdown)) countdown, then "
                 + "\(SecondsFormatter.string(options.quiet)) of stillness — watch the menu bar.")
-            print("Cancel with `Sleepy cancel` or the menu.")
+            print("Cancel with `Sleeppy cancel` or the menu.")
         }
         // The request is delivered, not completed. `open` is one-way, and
         // inventing a reply channel to turn this into "the Mac slept" would be
@@ -211,14 +211,14 @@ enum CommandLineRunner {
 
     private static func runCancel() -> Int32 {
         guard !otherRunningInstances.isEmpty else {
-            fail("Sleepy is not running, so there is nothing to cancel.")
+            fail("Sleeppy is not running, so there is nothing to cancel.")
             return ExitCode.notRunning
         }
         var components = URLComponents()
         components.scheme = urlScheme
         components.host = "cancel"
         guard let url = components.url, NSWorkspace.shared.open(url) else {
-            fail("Could not hand the request to Sleepy.")
+            fail("Could not hand the request to Sleeppy.")
             return ExitCode.failed
         }
         print("Cancelled.")
@@ -245,7 +245,7 @@ enum CommandLineRunner {
         return ExitCode.refusedRemoteSessions
     }
 
-    /// Every other Sleepy on this machine. Filtering by pid matters: this
+    /// Every other Sleeppy on this machine. Filtering by pid matters: this
     /// process is the same binary out of the same bundle, and counting itself
     /// would make `sleep` believe an app was listening when none is.
     private static var otherRunningInstances: [NSRunningApplication] {
@@ -260,7 +260,7 @@ enum CommandLineRunner {
     }
 
     static func fail(_ message: String, hint: String? = nil) {
-        var text = "Sleepy: \(message)\n"
+        var text = "Sleeppy: \(message)\n"
         if let hint { text += "  \(hint)\n" }
         FileHandle.standardError.write(Data(text.utf8))
     }

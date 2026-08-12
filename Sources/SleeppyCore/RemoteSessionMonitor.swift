@@ -27,7 +27,7 @@ public protocol RemoteSessionDetecting {
 /// `com.apple.powermanagement.ttyassertion` — visible in `pmset -g assertions`.
 /// But that assertion only defends against *idle* sleep. `pmset sleepnow` is a
 /// forced sleep and goes straight past it, and a forced sleep is the only kind
-/// Sleepy ever asks for. So the check has to be made here; the system will not
+/// Sleeppy ever asks for. So the check has to be made here; the system will not
 /// make it for us.
 ///
 /// Two sources, ordered by how much each can tell us:

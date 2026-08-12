@@ -1,6 +1,6 @@
 .PHONY: all build test app run dmg icon clean
 
-APP := build/Sleepy.app
+APP := build/Sleeppy.app
 
 all: app
 
@@ -12,7 +12,7 @@ build:
 test:
 	swift test
 
-## Assemble build/Sleepy.app — universal, ad-hoc signed, ready to run locally.
+## Assemble build/Sleeppy.app — universal, ad-hoc signed, ready to run locally.
 app:
 	./scripts/build_app.sh
 

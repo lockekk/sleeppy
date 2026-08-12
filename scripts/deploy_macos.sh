@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Builds, signs, notarizes and packages Sleepy as a distributable DMG.
+# Builds, signs, notarizes and packages Sleeppy as a distributable DMG.
 #
 #     ./scripts/deploy_macos.sh                     # auto-detect identity
 #     IDENTITY="Developer ID Application: ..." ./scripts/deploy_macos.sh
@@ -8,12 +8,12 @@
 #
 # Notarization credentials come from a notarytool keychain profile, created once:
 #
-#     xcrun notarytool store-credentials "sleepy-notary" \
+#     xcrun notarytool store-credentials "sleeppy-notary" \
 #         --apple-id <your-apple-id> --team-id <your-team-id>
 #
 # Set NOTARY_PROFILE to use a different one.
 #
-# Sleepy has no nested code and no entitlement that needs a provisioning
+# Sleeppy has no nested code and no entitlement that needs a provisioning
 # profile — Apple events are permitted by the certificate alone — so there is
 # nothing to sign inside-out. Certificate + hardened runtime + notarization is
 # the whole story. ENTITLEMENTS overrides the file used.
@@ -23,14 +23,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO_ROOT="$PWD"
 
-APP_NAME="Sleepy"
-VOLUME_NAME="Sleepy"
+APP_NAME="Sleeppy"
+VOLUME_NAME="Sleeppy"
 BUILD_DIR="$REPO_ROOT/build"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 DMG_PATH="$BUILD_DIR/${APP_NAME}.dmg"
 
 IDENTITY="${IDENTITY:-${1:-}}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-sleepy-notary}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-sleeppy-notary}"
 NOTARY_TEAM_ID="${NOTARY_TEAM_ID:-}"
 
 # ---------------------------------------------------------------- identity ---
@@ -71,7 +71,7 @@ echo "==> Signing $APP_BUNDLE"
 # --timestamp gets a secure timestamp from Apple, which it also requires.
 # The entitlements permit Apple events, which the hardened runtime blocks by
 # default — needed only by the fallback sleep route, and harmless until it runs.
-ENTITLEMENTS="${ENTITLEMENTS:-$REPO_ROOT/Resources/Sleepy.entitlements}"
+ENTITLEMENTS="${ENTITLEMENTS:-$REPO_ROOT/Resources/Sleeppy.entitlements}"
 codesign --force --options=runtime --timestamp \
     --entitlements "$ENTITLEMENTS" \
     --sign "$IDENTITY" "$APP_BUNDLE"

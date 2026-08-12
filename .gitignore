@@ -6,7 +6,12 @@ Package.resolved
 # Build output
 /build/
 *.dmg
+*.pkg
 *.zip
+
+# Shippable artifacts, versioned by name. Kept out of build/ so the clean task
+# cannot wipe a signed DMG or a package that took certificates to produce.
+/outputs/
 
 # Icon intermediates — only Resources/AppIcon.icns is committed
 Resources/AppIcon.iconset/
@@ -18,3 +23,14 @@ Resources/AppIcon.iconset/
 /.idea/
 /*.xcodeproj
 .claude/settings.local.json
+
+# Signing material. Provisioning profiles carry the Apple Distribution
+# certificate, whose subject is the member's legal name — the one thing
+# build_mas.sh goes out of its way to keep out of the repository. They also
+# expire yearly and regenerate from the portal in a minute, so there is nothing
+# to gain by tracking one. API keys and certificates, likewise.
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.p12
+*.cer

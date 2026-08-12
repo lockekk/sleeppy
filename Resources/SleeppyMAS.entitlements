@@ -3,9 +3,9 @@
 <!--
     The Mac App Store build:
 
-        ENTITLEMENTS=Resources/SleepyMAS.entitlements make app
+        ENTITLEMENTS=Resources/SleeppyMAS.entitlements make app
 
-    One key, and it is the one the store requires anyway. Sleepy needs no
+    One key, and it is the one the store requires anyway. Sleeppy needs no
     exception to sleep the Mac from inside the sandbox: `IOPMSleepSystem` is
     reached through `RootDomainUserClient`, which `application.sb` grants every
     sandboxed app unconditionally. The evidence is in docs/APP_STORE.md.
@@ -20,7 +20,7 @@
 
     A sandboxed build gets its own container, so its preferences start empty and
     its sleep history is separate from the direct build's. That is expected, not
-    a bug: `defaults write com.sleepy.app …` does not reach it.
+    a bug: `defaults write com.lockekk.sleeppy …` does not reach it.
 -->
 <plist version="1.0">
 <dict>
