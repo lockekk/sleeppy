@@ -115,16 +115,7 @@ There's no Dock icon and no window — look for the moon in the menu bar.
 
 To have it always available, turn on **Launch at login** in Preferences.
 
-### Or build it yourself
-
-Requires Xcode 15+ (macOS 13+ to run):
-
-```bash
-git clone https://github.com/lockekk/sleepy.git
-cd sleepy
-make app        # → build/Sleepy.app
-open build/Sleepy.app
-```
+To build it from source instead, see [BUILD.md](BUILD.md).
 
 ## Permissions
 
@@ -147,149 +138,10 @@ Movement is read from hardware events only, so a screen-sharing session or a
 window manager warping the cursor won't hold sleep off. Drags count as
 movement — a slow drag would otherwise read as a perfectly still mouse.
 
-### The other sleep routes
+## Building and hacking on it
 
-There are two more, kept as fallbacks and not expected to run: `/usr/bin/pmset
-sleepnow` as a subprocess, and an Apple event asking System Events to do it. The
-last one costs a consent prompt on first use and an entry in Privacy & Security
-▸ Automation that can be revoked later, which is why it is last.
-
-The default, `auto`, tries them in that order and stops at the first that works
-— so a normal build never spawns anything and never asks for anything. Any route
-can be forced, for testing which is which:
-
-```bash
-defaults write com.sleepy.app sleepMethod iokit        # IOPMSleepSystem only
-defaults write com.sleepy.app sleepMethod pmset        # pmset only
-defaults write com.sleepy.app sleepMethod applescript  # Apple events only
-defaults write com.sleepy.app sleepMethod auto         # the default
-```
-
-It's read at launch, so quit and reopen Sleepy after changing it.
-
-### The App Store
-
-Sleepy runs sandboxed with no exceptions at all — `IOPMSleepSystem` is reachable
-from inside the App Sandbox, which grants every app the `RootDomainUserClient`
-it needs. So the store build's entitlements file is a single key, there is no
-consent prompt, and nothing about how the app works has to change.
-[docs/APP_STORE.md](docs/APP_STORE.md) is the evidence, including what was
-measured on both sides of the sandbox and the one thing that doesn't survive it
-(the `utmpx` login database, which costs the remote-login alert its hostnames).
-
-Build one to see for yourself:
-
-```bash
-ENTITLEMENTS=Resources/SleepyMAS.entitlements make app
-```
-
-A sandboxed build gets its own container: its preferences start empty, its sleep
-history is separate, and `defaults write com.sleepy.app …` won't reach it.
-
-## The command line
-
-The same binary inside the bundle answers to a few commands, so a script can ask
-what Sleepy sees without a click and without a screenshot:
-
-```bash
-S=/Applications/Sleepy.app/Contents/MacOS/Sleepy
-
-$S probe                 # what the wake, mouse and remote-login readers see
-$S probe --json          # the same, for something that isn't a person
-$S status                # is it running, and how is it configured
-$S sleep                 # what clicking Sleep Now does
-$S sleep --dry-run       # run both stages, then report instead of sleeping
-$S cancel                # what Cancel Sleep does
-$S help                  # options, ranges and exit codes
-```
-
-`sleep` takes `--countdown`, `--quiet`, `--method` and `--timeout`; unflagged, it
-inherits your preferences, so a bare `sleep` and a click are the same thing.
-
-Two behaviours are worth knowing:
-
-- **A remote login is a refusal, not a prompt.** There is no dialog to show, and
-  the one the menu bar shows defaults to Cancel — so `sleep` exits 3 and does
-  nothing while somebody is logged in from elsewhere. `--yes` overrides it.
-- **`--dry-run` sleeps nothing.** It runs the real countdown and the real
-  stillness check against the real mouse, then reports what would have happened.
-  It needs no running app, which makes it the part that is safe to automate.
-
-A real `sleep` is handed to the running app rather than performed in the CLI
-process: one countdown instead of two racing, the menu bar shows it coming, and
-the sleep happens inside the signed bundle where the sandbox grant applies. It
-therefore needs Sleepy to be running, and exit 0 means the app took the request,
-not that the Mac is already asleep.
-
-## Development
-
-`./run_task.sh` wraps all of this in a menu — builds with options, the sandboxed
-build, switching the sleep route, and the wake-reason probe. Run it bare for the
-menu, or name a task: `./run_task.sh sandbox`, `./run_task.sh 2f`.
-`./run_task.sh cli` prints what the readers currently see, and sleeps nothing.
-
-[docs/VERIFYING.md](docs/VERIFYING.md) is the checklist for testing a change on
-a real Mac — the sleep sequence, the wake watch, and the three sleep routes.
-[docs/APP_STORE.md](docs/APP_STORE.md) is what survives the App Sandbox, and why
-the store is open.
-
-```bash
-make test     # run the test suite
-make app      # build build/Sleepy.app (universal, ad-hoc signed)
-make run      # build and launch
-make icon     # regenerate Resources/AppIcon.icns from scripts/make_icon.swift
-make dmg      # signed + notarized DMG (see below)
-make clean
-```
-
-The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
-`swift build` and `swift test` work directly.
-
-### Layout
-
-| Path | What's in it |
-|---|---|
-| `Sources/SleepyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
-| `Sources/Sleepy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleepyCoreTests/` | 161 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, preference clamping, and command-line parsing. |
-| `scripts/` | Bundle assembly, signing/notarization, icon generation. |
-
-`SleepCoordinator` takes time and mouse-idle age as *arguments* rather than
-reading them, so a complete arm → countdown → settle → sleep sequence runs in
-the test suite in microseconds and never touches the real machine.
-
-### Releasing
-
-Needs an Apple Developer Program membership: a **Developer ID Application**
-certificate in the keychain, and a notarytool keychain profile created once
-with
-
-```bash
-xcrun notarytool store-credentials "sleepy-notary" \
-    --apple-id <your-apple-id> --team-id <your-team-id>
-```
-
-(the password it asks for is an [app-specific
-password](https://account.apple.com), not your Apple ID password). Then:
-
-```bash
-# bump VERSION first
-make dmg     # → build/Sleepy.dmg, signed, notarized and stapled
-```
-
-The script fails loudly rather than shipping a half-signed artifact: a
-notarization that comes back `Invalid` is an error even though `notarytool`
-exits 0 for it, and the closing success line only prints when notarization
-actually happened. `ALLOW_UNNOTARIZED=1` skips notarization for local testing —
-the result trips Gatekeeper on every Mac but the one that built it, so never
-distribute one.
-
-Verify a build with:
-
-```bash
-spctl -a -vv build/Sleepy.app
-# want: accepted, source=Notarized Developer ID
-```
+[BUILD.md](BUILD.md) covers the rest: building, the test suite, the command
+line, the sandboxed App Store build, the three sleep routes, and releasing.
 
 ## License
 

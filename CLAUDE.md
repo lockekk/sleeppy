@@ -11,6 +11,10 @@ make app            # build/Sleepy.app: universal, ad-hoc signed, runnable
 `./run_task.sh <task>` exits with that task's own status, so it chains with
 `&&` and can be called from CI. The bare form opens the menu instead.
 
+`BUILD.md` is the long form of everything below — the command line, the sleep
+routes, the sandboxed build, releasing. `README.md` is the product only, and
+carries nothing a developer needs.
+
 ## Layout
 
 Two targets, split so the interesting part can be tested without a running

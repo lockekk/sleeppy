@@ -344,7 +344,7 @@ process_input() {
         8|"dmg"|"release")
             require_macos || return 1
             echo "--- SIGNED + NOTARIZED DMG ---"
-            echo "Needs a Developer ID cert and a notarytool profile; see README."
+            echo "Needs a Developer ID cert and a notarytool profile; see BUILD.md."
             ./scripts/deploy_macos.sh || return 1
             ;;
 

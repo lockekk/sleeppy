@@ -21,7 +21,7 @@ run: app
 	open $(APP)
 
 ## Signed + notarized DMG. Needs a Developer ID cert and a notarytool profile;
-## see the Releasing section of README.md.
+## see the Releasing section of BUILD.md.
 dmg:
 	./scripts/deploy_macos.sh
 
