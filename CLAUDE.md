@@ -26,6 +26,14 @@ protocol. `WakeReasonReading`, `InputActivityMonitoring`,
 `RemoteSessionDetecting` and `SystemSleeping` all exist for that reason, and
 each has a fake in the tests rather than a live system call.
 
+The command line follows the same split: `CommandLineOptions.swift` and
+`CommandLineReports.swift` are pure — argv in, values out, no IO — and
+`Sources/Sleepy/CommandLineRunner.swift` is the part that reads the machine and
+prints. A `sleep` is handed to the running app over the `sleepy://` URL scheme
+rather than performed in the CLI process, so there is one countdown rather than
+two racing and the sleep happens inside the signed bundle, which is the only
+place the sandbox grant behind `IOPMSleepSystem` applies.
+
 ## Verifying
 
 **Never verify by actually sleeping the Mac, and never synthesize clicks or key
@@ -37,9 +45,21 @@ What to do instead:
 
 - Test the decision on a fake clock. A real sleeper is never constructed in
   tests; `SleepDriverTests` injects one that records instead of sleeping.
-- To check a reader against live machine state, a throwaway test that calls the
-  real reader and prints what it found is fine — then delete it. A permanent
-  test that depends on machine state is a flaky test.
+- To check a reader against live machine state, run the CLI:
+
+  ```bash
+  build/Sleepy.app/Contents/MacOS/Sleepy probe --json
+  build/Sleepy.app/Contents/MacOS/Sleepy sleep --dry-run --countdown 2 --quiet 1
+  ```
+
+  `probe` and `status` only read. `--dry-run` runs both stages against the real
+  clock and the real mouse and swaps out only the last step, so it exercises the
+  whole sequence and sleeps nothing. These are the agent-safe surface; prefer
+  them to a throwaway test.
+- **`Sleepy sleep` without `--dry-run` really sleeps the Mac.** Never run it,
+  and never suggest it to verify a change. It refuses while somebody is logged
+  in remotely, but do not lean on that — check `probe` first and leave the live
+  path to a human, as `docs/VERIFYING.md` §6c says.
 - The behaviour that genuinely needs a Mac and a human is written down in
   `docs/VERIFYING.md`. Add to that document rather than improvising a check.
 - To find out whether a system reading survives the App Sandbox, sign a throwaway

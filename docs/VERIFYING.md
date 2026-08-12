@@ -23,7 +23,7 @@ it means when it doesn't.
 make test
 ```
 
-**Expect:** 124 tests, all passing. This much is confirmed — it compiles and the
+**Expect:** 161 tests, all passing. This much is confirmed — it compiles and the
 suite is green on an Apple Silicon Mac, so the IOKit bridging in
 `WakeReason.swift` and the `NSGridView` row indices in
 `PreferencesWindowController.swift` are past the compiler at least.
@@ -292,6 +292,34 @@ appears with an SSH session open — but note it **cannot name the host**, becau
 Check the wording reads sensibly with nothing to name; §3f above expects an
 address, and a store build will never have one.
 
+### 4c. The sandbox diff, without signing a throwaway probe
+
+`Sleepy probe` reads the same three sources the app does and prints what they
+returned. It lives inside the bundle, so running it out of a sandboxed bundle
+and out of a normal one is the whole experiment `docs/APP_STORE.md` had to sign
+a one-off binary for:
+
+```bash
+ARCHS="arm64" make app
+build/Sleepy.app/Contents/MacOS/Sleepy probe --json > /tmp/plain.json
+
+ENTITLEMENTS=Resources/SleepyMAS.entitlements ARCHS="arm64" ./scripts/build_app.sh
+build/Sleepy.app/Contents/MacOS/Sleepy probe --json > /tmp/sandboxed.json
+
+diff /tmp/plain.json /tmp/sandboxed.json
+```
+
+**Expect** exactly one interesting difference, with an SSH session open:
+`remoteSessions` names a host in the plain build and carries an empty host in
+the sandboxed one — `utmpx` out of reach, the power assertion still answering.
+`wakeReason` and `secondsSinceInput` should read the same on both sides.
+
+A difference anywhere else is a finding: it means a reading the app depends on
+does not survive the sandbox, and `docs/APP_STORE.md` is out of date.
+
+> The preferences differ too, and that is not a finding — a sandboxed build
+> reads its own container. See the note in §4b.
+
 ---
 
 ## 5. What the results mean
@@ -309,6 +337,83 @@ anything.
 
 ---
 
+## 6. The command line
+
+Everything here except §6c is safe to run at any time and sleeps nothing, so it
+is the part an agent can drive unattended.
+
+```bash
+B=build/Sleepy.app/Contents/MacOS/Sleepy
+```
+
+### 6a. Reading (confirmed working)
+
+```bash
+$B probe            # what the three readers see, and what a click would do
+$B probe --json
+$B status           # is the app running, and how is it configured
+$B help
+```
+
+**Expect** exit 0 from all of them, and `probe` to agree with what you know: an
+open SSH session should show under `remote sessions`, and `would sleep now`
+should then read `NO`. This has been run on an Apple Silicon Mac and behaved,
+including the refusal — with one session open from `100.73.115.106` it declined
+and named the address.
+
+### 6b. Rehearsing a sleep (confirmed working)
+
+`--dry-run` runs both stages on the real clock, watching the real mouse, and
+swaps out only the last step. Nothing sleeps.
+
+```bash
+$B sleep --dry-run --countdown 2 --quiet 1
+```
+
+| Expect | Meaning |
+|---|---|
+| `would sleep now — nothing was slept`, exit 0 | Both stages completed |
+| `timed out …`, exit 4 | With `--timeout`, the mouse never settled |
+| `Refusing: … remote session open`, exit 3 | Somebody is logged in remotely |
+
+Keep a hand on the mouse through the stillness window and `restarts` should
+climb — that is the quiet window being bought back, which is the behaviour §1
+tests by eye.
+
+**The refusal is checked before the rehearsal**, deliberately: a dry run that
+skipped the guard would report "would sleep" for a sequence a real run would
+have declined.
+
+### 6c. Driving the app — needs a human, and sleeps the Mac
+
+**This one really sleeps.** Do not run it over SSH, and do not let an agent run
+it. Everything above is inert; this is not.
+
+```bash
+open build/Sleepy.app      # the CLI drives the running app, so it must be up
+$B sleep --countdown 30
+```
+
+| Step | Expect |
+|---|---|
+| Run the command | Prints `Armed.`, exits 0 immediately |
+| Look at the menu bar | A countdown from 30, identical to a click |
+| `$B cancel` | Icon goes blank, nothing sleeps |
+| Run it again, leave it | Sleeps at zero, and the sleep appears in **Sleep History** |
+
+The last row is what makes this worth having as a URL rather than a second
+sleeper in the CLI process: the sleep happens inside the signed bundle, on the
+same path a click takes, and it is logged like one.
+
+With an SSH session open, `$B sleep` should exit 3 without arming anything, and
+`$B sleep --yes` should arm without raising a dialog.
+
+**Not yet observed:** every row of §6c. The URL scheme is registered in the
+built bundle and the handler is wired to the same `driver.arm()` a click uses,
+but no CLI-driven sleep has been watched happen.
+
+---
+
 ## Known gaps
 
 - **Only section 0 and the reachability half of section 4 have actually been
@@ -319,6 +424,10 @@ anything.
 - **No sleep has ever been observed**, by any of the three routes. The one that
   ships, `IOPMSleepSystem`, is the newest and least watched of them; what is
   proven is that its connection opens, sandboxed and not.
+- The CLI's read-only half is confirmed on hardware (§6a, §6b), including a
+  live refusal with an SSH session open. **No CLI-driven sleep has been
+  observed** (§6c): the URL scheme is registered and the handler calls the same
+  `driver.arm()` a click does, but the round trip has not been watched.
 - Remote-login detection loses `utmpx` inside the sandbox and falls back to the
   power assertion, which cannot name a host. The alert's wording has not been
   seen in that state.

@@ -58,6 +58,19 @@ public enum WakeReason: Equatable {
         return .unknown
     }
 
+    /// How this reads in `Sleepy probe` output and in JSON. Stable strings: a
+    /// script matching on them should not have to be rewritten because the
+    /// prose around them changed.
+    public var label: String {
+        switch self {
+        case .hid: return "hid"
+        case .deliberate: return "deliberate"
+        case .scheduled: return "scheduled"
+        case .network: return "network"
+        case .unknown: return "unknown"
+        }
+    }
+
     /// Whether an accidental wake is plausible enough to be worth watching for.
     ///
     /// `.unknown` counts. On a Mac whose wording this doesn't recognise the

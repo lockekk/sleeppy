@@ -197,6 +197,30 @@ probe_wake_reason() {
     echo "matcher in Sources/SleepyCore/WakeReason.swift needs your wording."
 }
 
+# Task 6 greps ioreg and pmset for the raw strings. This asks the app itself
+# what it made of them, which is the part that can actually be wrong — and it
+# asks the same question about the mouse and about remote logins. Read-only:
+# nothing here can sleep the Mac.
+run_cli_probe() {
+    echo "--- WHAT SLEEPY'S READERS SEE ---"
+    if [ ! -d "$APP_BUNDLE" ]; then
+        echo "No bundle at $APP_BUNDLE. Build it first (task 3)."
+        return 1
+    fi
+
+    local binary="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+    "$binary" probe || return 1
+    echo ""
+    "$binary" status || return 1
+    echo ""
+    echo "Rehearse a sleep without sleeping anything:"
+    echo "  $binary sleep --dry-run --countdown 2 --quiet 1"
+    echo ""
+    echo "That runs both stages on the real clock and the real mouse, then"
+    echo "reports instead of sleeping. Exit 0 would have slept, 3 refused for a"
+    echo "remote login, 4 ran out of patience. \`$APP_NAME help\` has the rest."
+}
+
 show_state() {
     echo "--- STATE ---"
     echo ""
@@ -352,6 +376,13 @@ process_input() {
             fi
             ;;
 
+        # No "probe" alias here: task 6 already answers to it, and a case
+        # matches the first pattern that fits, so this one would never run.
+        13|"cli"|"readers")
+            require_macos || return 1
+            run_cli_probe
+            ;;
+
         q|"quit"|"exit")
             echo "Exiting..."
             SHOULD_QUIT=1
@@ -391,9 +422,10 @@ while true; do
     echo "  10) Clean"
     echo "  11) Reset Automation consent"
     echo "  12) Verification checklist"
+    echo "  13) What Sleepy's readers see (probe + status, read-only)"
     echo "  q)  Quit"
     echo ""
-    read -p "Select a task (1-12 or q): " input
+    read -p "Select a task (1-13 or q): " input
 
     # A failed task leaves the menu up — you almost always want another go at
     # it. Only the quit task ends the loop.

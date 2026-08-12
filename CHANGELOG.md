@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+- Sleepy answers to a command line: `probe`, `status`, `sleep`, `cancel`. The
+  app had none, so the only way to ask what its readers made of this particular
+  Mac was to write a throwaway test, print, and delete it — a ritual
+  `CLAUDE.md` had institutionalised. `probe` calls the same three readers the
+  app does and prints the verdict, which is the part that can actually be wrong:
+  the wake-reason strings are undocumented and differ between Macs, and
+  `run_task.sh probe` only ever showed the raw strings, never the classification.
+  `--json` makes it assertable.
+
+  `sleep` is a click: unflagged it inherits your preferences, and
+  `--countdown`, `--quiet`, `--method` and `--timeout` override them within the
+  same ranges the preferences window clamps to. Two departures from the GUI,
+  both deliberate. A remote login is a **refusal** rather than a prompt — there
+  is no modal to show, the menu bar's dialog defaults to Cancel, and exiting 3
+  makes the automatable path the safe one. And `--dry-run` runs both stages
+  against the real clock and the real mouse, swapping out only the last step, so
+  a sequence can be exercised end to end without sleeping anything and without a
+  running app.
+
+  A real sleep is handed to the running app through a `sleepy://` URL rather
+  than performed in the CLI process. Sleeping in-process would have raced a
+  second countdown against the one in the menu bar, and — the reason that
+  settled it — a bare binary run from a terminal is not the bundled, sandboxed
+  context that `application.sb` grants `RootDomainUserClient` to, so it would
+  have proved nothing about whether the shipping app can sleep. The cost is that
+  `sleep` needs the app running and exit 0 means the request was accepted, not
+  that the Mac is asleep.
+
 - Sleep now goes through `IOPMSleepSystem` rather than a `pmset` subprocess.
   The old comment claiming that call needs root was simply wrong — its header
   asks for "root **or** the console user" — and `pmset` is made of the same two

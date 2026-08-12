@@ -186,11 +186,47 @@ ENTITLEMENTS=Resources/SleepyMAS.entitlements make app
 A sandboxed build gets its own container: its preferences start empty, its sleep
 history is separate, and `defaults write com.sleepy.app …` won't reach it.
 
+## The command line
+
+The same binary inside the bundle answers to a few commands, so a script can ask
+what Sleepy sees without a click and without a screenshot:
+
+```bash
+S=/Applications/Sleepy.app/Contents/MacOS/Sleepy
+
+$S probe                 # what the wake, mouse and remote-login readers see
+$S probe --json          # the same, for something that isn't a person
+$S status                # is it running, and how is it configured
+$S sleep                 # what clicking Sleep Now does
+$S sleep --dry-run       # run both stages, then report instead of sleeping
+$S cancel                # what Cancel Sleep does
+$S help                  # options, ranges and exit codes
+```
+
+`sleep` takes `--countdown`, `--quiet`, `--method` and `--timeout`; unflagged, it
+inherits your preferences, so a bare `sleep` and a click are the same thing.
+
+Two behaviours are worth knowing:
+
+- **A remote login is a refusal, not a prompt.** There is no dialog to show, and
+  the one the menu bar shows defaults to Cancel — so `sleep` exits 3 and does
+  nothing while somebody is logged in from elsewhere. `--yes` overrides it.
+- **`--dry-run` sleeps nothing.** It runs the real countdown and the real
+  stillness check against the real mouse, then reports what would have happened.
+  It needs no running app, which makes it the part that is safe to automate.
+
+A real `sleep` is handed to the running app rather than performed in the CLI
+process: one countdown instead of two racing, the menu bar shows it coming, and
+the sleep happens inside the signed bundle where the sandbox grant applies. It
+therefore needs Sleepy to be running, and exit 0 means the app took the request,
+not that the Mac is already asleep.
+
 ## Development
 
 `./run_task.sh` wraps all of this in a menu — builds with options, the sandboxed
 build, switching the sleep route, and the wake-reason probe. Run it bare for the
 menu, or name a task: `./run_task.sh sandbox`, `./run_task.sh 2f`.
+`./run_task.sh cli` prints what the readers currently see, and sleeps nothing.
 
 [docs/VERIFYING.md](docs/VERIFYING.md) is the checklist for testing a change on
 a real Mac — the sleep sequence, the wake watch, and the three sleep routes.
@@ -215,7 +251,7 @@ The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
 |---|---|
 | `Sources/SleepyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
 | `Sources/Sleepy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleepyCoreTests/` | 124 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, and preference clamping. |
+| `Tests/SleepyCoreTests/` | 161 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, preference clamping, and command-line parsing. |
 | `scripts/` | Bundle assembly, signing/notarization, icon generation. |
 
 `SleepCoordinator` takes time and mouse-idle age as *arguments* rather than

@@ -37,6 +37,22 @@
 	     even so — without this key the request is refused before any prompt. -->
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Sleepy needs permission to control System Events so it can put this Mac to sleep.</string>
+	<!-- How `Sleepy sleep` reaches the running app. The CLI hands the request
+	     over instead of sleeping in its own process, so the sleep happens
+	     inside this bundle where the sandbox grant applies. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.sleepy.app</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sleepy</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

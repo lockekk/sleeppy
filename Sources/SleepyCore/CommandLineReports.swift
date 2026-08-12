@@ -1,0 +1,293 @@
+import Foundation
+
+/// One way of writing a duration, shared by every report and by the CLI itself
+/// so that "5.0s" means the same thing wherever it appears.
+public enum SecondsFormatter {
+    public static func string(_ value: TimeInterval) -> String {
+        guard value.isFinite else { return "unknown" }
+        return String(format: "%.1fs", value)
+    }
+}
+
+/// What Sleepy's own readers see right now, and what a click would therefore
+/// do about it.
+///
+/// The readings are passed in rather than taken, so the interesting part — the
+/// verdict, and the wording that explains it — is testable without a Mac in any
+/// particular state. `CommandLineRunner` is the only thing that builds one of
+/// these from the live readers.
+public struct ProbeReport: Equatable {
+    /// Whether arming right now would go through, and if not, why not.
+    public enum Verdict: Equatable {
+        case wouldSleep
+        /// The check at `AppDelegate.confirmSleepWithRemoteSessions`, answered
+        /// without a dialog to answer it with.
+        case refusedRemoteSessions([RemoteSession])
+    }
+
+    public let wakeReason: WakeReason
+    public let secondsSinceInput: TimeInterval
+    public let remoteSessions: [RemoteSession]
+    public let protectRemoteSessions: Bool
+    public let method: SleepMethod
+    public let countdown: TimeInterval
+    public let quiet: TimeInterval
+
+    public init(
+        wakeReason: WakeReason,
+        secondsSinceInput: TimeInterval,
+        remoteSessions: [RemoteSession],
+        protectRemoteSessions: Bool,
+        method: SleepMethod,
+        countdown: TimeInterval,
+        quiet: TimeInterval
+    ) {
+        self.wakeReason = wakeReason
+        self.secondsSinceInput = secondsSinceInput
+        self.remoteSessions = remoteSessions
+        self.protectRemoteSessions = protectRemoteSessions
+        self.method = method
+        self.countdown = countdown
+        self.quiet = quiet
+    }
+
+    /// A remote login only blocks a sleep while the preference is on — turning
+    /// it off is the user saying they know, and the CLI does not second-guess
+    /// that any more than the status item does.
+    public var verdict: Verdict {
+        guard protectRemoteSessions, !remoteSessions.isEmpty else { return .wouldSleep }
+        return .refusedRemoteSessions(remoteSessions)
+    }
+
+    public var text: String {
+        var lines = [
+            "wake reason:      \(wakeReason.label) "
+                + "(mayBeAccidental: \(wakeReason.mayBeAccidental))",
+            "idle:             \(SecondsFormatter.string(secondsSinceInput)) since any input",
+            "remote sessions:  \(Self.describe(remoteSessions))",
+            "sleep method:     \(method.rawValue)\(Self.chain(method))",
+            "timing:           \(SecondsFormatter.string(countdown)) countdown, "
+                + "then \(SecondsFormatter.string(quiet)) of stillness",
+        ]
+
+        switch verdict {
+        case .wouldSleep:
+            lines.append("would sleep now:  YES")
+        case let .refusedRemoteSessions(sessions):
+            let hosts = sessions.map(\.host).filter { !$0.isEmpty }
+            let who = hosts.isEmpty
+                ? "origin unreadable"
+                : ListFormatter.localizedString(byJoining: hosts)
+            lines.append(
+                "would sleep now:  NO — \(sessions.count) remote "
+                    + "\(sessions.count == 1 ? "session" : "sessions") (\(who)); "
+                    + "pass --yes to override"
+            )
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    public var json: String {
+        let payload: [String: Any] = [
+            "wakeReason": wakeReason.label,
+            "mayBeAccidental": wakeReason.mayBeAccidental,
+            "remoteSessions": remoteSessions.map { ["host": $0.host] },
+            "protectRemoteSessions": protectRemoteSessions,
+            "sleepMethod": method.rawValue,
+            "countdownSeconds": countdown,
+            "quietSeconds": quiet,
+            "wouldSleepNow": verdict == .wouldSleep,
+            // Explicitly null rather than absent when unreadable: a consumer
+            // should not have to tell "no reading" from "key I forgot".
+            "secondsSinceInput": secondsSinceInput.isFinite
+                ? secondsSinceInput as Any
+                : NSNull(),
+        ]
+        return Self.encode(payload)
+    }
+
+    private static func describe(_ sessions: [RemoteSession]) -> String {
+        guard !sessions.isEmpty else { return "0" }
+        let hosts = sessions.map(\.host).filter { !$0.isEmpty }
+        guard !hosts.isEmpty else {
+            // The power-assertion fallback knows a session exists without
+            // knowing where from. Not dressed up as a host.
+            return "\(sessions.count) (origin unreadable — sandboxed build?)"
+        }
+        return "\(sessions.count) (\(hosts.joined(separator: ", ")))"
+    }
+
+    private static func chain(_ method: SleepMethod) -> String {
+        method == .auto ? " -> iokit, then pmset, then applescript" : ""
+    }
+
+    /// The payloads here are strings, numbers, bools and arrays of those, which
+    /// `JSONSerialization` cannot fail on — the fallback exists so that a
+    /// hypothetical failure prints something parseable rather than nothing.
+    fileprivate static func encode(_ payload: [String: Any]) -> String {
+        guard
+            let data = try? JSONSerialization.data(
+                withJSONObject: payload,
+                options: [.prettyPrinted, .sortedKeys]
+            ),
+            let text = String(data: data, encoding: .utf8)
+        else { return "{}" }
+        return text
+    }
+}
+
+/// What a `--dry-run` sequence did.
+///
+/// A dry run is the real coordinator on the real clock watching the real mouse.
+/// The only thing faked is the last step, so this reports a sequence that
+/// genuinely happened and then did not sleep.
+public struct DryRunReport: Equatable {
+    public enum Outcome: Equatable {
+        /// Both stages completed; a real run would have called the sleeper here.
+        case wouldSleep
+        /// `--timeout` expired with the mouse still moving.
+        case timedOut
+    }
+
+    public let outcome: Outcome
+    /// Wall time from arming to the end, however it ended.
+    public let total: TimeInterval
+    /// How much of that was spent waiting for the mouse, after the countdown.
+    public let settling: TimeInterval
+    /// How many times the mouse moved and bought back the whole quiet window.
+    public let restarts: Int
+    /// Whether the countdown finished at all. A timeout that fired before it
+    /// did is not the mouse's fault, and should not be reported as though it
+    /// were.
+    public let reachedSettling: Bool
+    public let countdown: TimeInterval
+    public let quiet: TimeInterval
+
+    public init(
+        outcome: Outcome,
+        total: TimeInterval,
+        settling: TimeInterval,
+        restarts: Int,
+        reachedSettling: Bool,
+        countdown: TimeInterval,
+        quiet: TimeInterval
+    ) {
+        self.outcome = outcome
+        self.total = total
+        self.settling = settling
+        self.restarts = restarts
+        self.reachedSettling = reachedSettling
+        self.countdown = countdown
+        self.quiet = quiet
+    }
+
+    /// 0 when the sequence would have slept, 4 when it ran out of patience.
+    /// Matches the table in `CommandLineParser.usage`.
+    public var exitCode: Int32 {
+        switch outcome {
+        case .wouldSleep: return 0
+        case .timedOut: return 4
+        }
+    }
+
+    public var text: String {
+        var lines: [String] = []
+        switch outcome {
+        case .wouldSleep:
+            lines.append("would sleep now — nothing was slept")
+        case .timedOut where reachedSettling:
+            lines.append("timed out — the mouse never held still for \(SecondsFormatter.string(quiet))")
+        case .timedOut:
+            lines.append("timed out — the \(SecondsFormatter.string(countdown)) countdown "
+                + "had not finished, so the mouse was never asked about")
+        }
+        lines.append("  total:     \(SecondsFormatter.string(total))")
+        lines.append("  settling:  \(SecondsFormatter.string(settling))")
+        lines.append("  restarts:  \(restarts)"
+            + (restarts > 0 ? " (the mouse moved and bought back the window)" : ""))
+        return lines.joined(separator: "\n")
+    }
+
+    public var json: String {
+        ProbeReport.encode([
+            "dryRun": true,
+            "outcome": outcome == .wouldSleep ? "wouldSleep" : "timedOut",
+            "totalSeconds": total,
+            "settlingSeconds": settling,
+            "mouseRestarts": restarts,
+            "reachedSettling": reachedSettling,
+            "countdownSeconds": countdown,
+            "quietSeconds": quiet,
+        ])
+    }
+}
+
+/// How Sleepy is set up and whether it is running.
+///
+/// Deliberately not the live countdown: reading that would mean asking the
+/// running app across a channel that does not exist yet, and inventing one to
+/// print a number is not worth the moving part. What this answers is "is there
+/// an app there to take a `sleep`, and what will it do with one".
+public struct StatusReport: Equatable {
+    public let isRunning: Bool
+    public let countdown: TimeInterval
+    public let quiet: TimeInterval
+    public let method: SleepMethod
+    public let protectRemoteSessions: Bool
+    public let autoSleepAfterWake: Bool
+    public let wakeCooldown: TimeInterval
+    /// nil outside a bundle, which is how a `swift run` build reports.
+    public let version: String?
+
+    public init(
+        isRunning: Bool,
+        countdown: TimeInterval,
+        quiet: TimeInterval,
+        method: SleepMethod,
+        protectRemoteSessions: Bool,
+        autoSleepAfterWake: Bool,
+        wakeCooldown: TimeInterval,
+        version: String?
+    ) {
+        self.isRunning = isRunning
+        self.countdown = countdown
+        self.quiet = quiet
+        self.method = method
+        self.protectRemoteSessions = protectRemoteSessions
+        self.autoSleepAfterWake = autoSleepAfterWake
+        self.wakeCooldown = wakeCooldown
+        self.version = version
+    }
+
+    public var text: String {
+        var lines = [
+            "running:               \(isRunning ? "yes" : "no")",
+            "version:               \(version ?? "(not a bundle)")",
+            "countdown:             \(SecondsFormatter.string(countdown))",
+            "quiet:                 \(SecondsFormatter.string(quiet))",
+            "sleepMethod:           \(method.rawValue)",
+            "protectRemoteSessions: \(protectRemoteSessions)",
+            "autoSleepAfterWake:    \(autoSleepAfterWake)",
+            "wakeCooldown:          \(SecondsFormatter.string(wakeCooldown))",
+        ]
+        if !isRunning {
+            lines.append("")
+            lines.append("`Sleepy sleep` needs the app running. `Sleepy sleep --dry-run` does not.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public var json: String {
+        ProbeReport.encode([
+            "running": isRunning,
+            "version": version.map { $0 as Any } ?? NSNull(),
+            "countdownSeconds": countdown,
+            "quietSeconds": quiet,
+            "sleepMethod": method.rawValue,
+            "protectRemoteSessions": protectRemoteSessions,
+            "autoSleepAfterWake": autoSleepAfterWake,
+            "wakeCooldownSeconds": wakeCooldown,
+        ])
+    }
+}

@@ -9,11 +9,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var driver: SleepDriver!
     private var wakeWatcher: WakeWatcher!
     private var preferencesWindow: PreferencesWindowController?
+    /// Timing handed in by `Sleepy sleep --countdown … --quiet …`, in force for
+    /// one sequence only. Nil the rest of the time, which is every click.
+    private var configOverride: SleepCoordinator.Config?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = StatusItemController(history: history)
         driver = SleepDriver(
-            configProvider: { [preferences] in preferences.config },
+            configProvider: { [weak self] in
+                guard let self else { return SleepCoordinator.Config.default }
+                return self.configOverride ?? self.preferences.config
+            },
             // Chosen once, here: switching route is a test, and a test wants a
             // relaunch anyway.
             sleeper: preferences.sleepMethod.makeSleeper(),
@@ -22,8 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wakeWatcher = WakeWatcher(configProvider: { [preferences] in preferences.wakeConfig })
         observePowerNotifications()
 
-        driver.onPhaseChange = { [weak statusItem] phase in
+        driver.onPhaseChange = { [weak self, weak statusItem] phase in
             statusItem?.render(phase)
+            // Back to idle is the end of the sequence however it ended, so a
+            // one-off timing from the command line cannot leak into the next
+            // click.
+            if case .idle = phase { self?.configOverride = nil }
         }
         driver.onSleepFailure = { [weak self] error in
             self?.presentSleepFailure(error)
@@ -53,6 +63,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.onOpenPreferences = { [weak self] in
             self?.showPreferences()
         }
+    }
+
+    // MARK: - The command line, arriving as a URL
+
+    /// `Sleepy sleep` and `Sleepy cancel` reach the app here.
+    ///
+    /// The CLI hands the request over rather than sleeping in its own process,
+    /// so there is one countdown rather than two racing, the menu bar shows it
+    /// coming, and the sleep happens inside the signed bundle — which is the
+    /// only place the sandbox grant that makes `IOPMSleepSystem` work applies.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme == CommandLineRunner.urlScheme {
+            handle(url)
+        }
+    }
+
+    private func handle(_ url: URL) {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? {
+            items.first { $0.name == name }?.value
+        }
+
+        switch url.host {
+        case "sleep":
+            // `--yes` was already answered on the other side, where the refusal
+            // could be an exit code. Without it the guard still runs: this URL
+            // can be typed by hand, and a hand-typed one deserves the dialog.
+            if value("yes") != "1", !confirmSleepWithRemoteSessions() { return }
+            configOverride = Self.config(
+                countdown: value("countdown"),
+                quiet: value("quiet"),
+                preferences: preferences
+            )
+            wakeWatcher.cancel()
+            // Arm rather than toggle: `sleep` means sleep. Toggling would make
+            // a second invocation pause the first one's countdown, which reads
+            // as the command having silently done nothing.
+            driver.arm()
+
+        case "cancel":
+            wakeWatcher.cancel()
+            driver.cancel()
+
+        default:
+            break
+        }
+    }
+
+    /// Clamped here as well as in the parser. The parser guards the CLI; this
+    /// guards the URL, which anything on the machine can open with a hand-typed
+    /// countdown of a million seconds.
+    private static func config(
+        countdown: String?,
+        quiet: String?,
+        preferences: Preferences
+    ) -> SleepCoordinator.Config {
+        func clamped(
+            _ raw: String?,
+            _ range: ClosedRange<TimeInterval>,
+            _ fallback: TimeInterval
+        ) -> TimeInterval {
+            guard let raw, let value = TimeInterval(raw), value.isFinite else { return fallback }
+            return min(max(value, range.lowerBound), range.upperBound)
+        }
+        return SleepCoordinator.Config(
+            countdown: clamped(countdown, Preferences.countdownRange, preferences.countdownSeconds),
+            quiet: clamped(quiet, Preferences.quietRange, preferences.quietSeconds)
+        )
     }
 
     /// The wake is what starts a watch; the sleep is what ends one, whichever
