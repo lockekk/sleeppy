@@ -104,9 +104,6 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
 
 - Screen sharing is invisible to both the remote-login check and the input
   monitor, so a screen-sharing session can still be slept on.
-- No sleep has been observed on real hardware by any route, including the one
-  that ships. What is proven is that its connection opens on both sides of the
-  sandbox.
 - `utmpx` reads as empty inside the sandbox, so a Mac App Store build detects
   remote logins through the power assertion alone and cannot name the host.
 - The wake-reason and remote-login strings macOS exposes are undocumented and

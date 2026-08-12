@@ -56,7 +56,11 @@ require_macos() {
 # other, which reads as the app being broken. Always clear the way first.
 stop_running_app() {
     if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
-        echo "Quitting the running $APP_NAME…"
+        # Braced because the ellipsis follows immediately: bash takes the
+        # first byte of a multibyte character to be part of the variable
+        # name, so `$APP_NAME…` expands an unset name and prints the rest of
+        # the character as loose bytes.
+        echo "Quitting the running ${APP_NAME}…"
         pkill -x "$APP_NAME"
         # cfprefsd writes a quitting app's defaults back out; give it a moment
         # so a preference set right after this is not overwritten.
@@ -348,6 +352,14 @@ process_input() {
             ./scripts/deploy_macos.sh || return 1
             ;;
 
+        8m|"mas"|"store"|"pkg")
+            require_macos || return 1
+            echo "--- APP STORE PACKAGE ---"
+            echo "Needs an Apple Distribution cert, a 3rd Party Mac Developer"
+            echo "Installer cert, and a provisioning profile; see docs/APP_STORE.md."
+            ./scripts/build_mas.sh || return 1
+            ;;
+
         9|"icon")
             require_macos || return 1
             echo "--- REGENERATING AppIcon.icns ---"
@@ -418,6 +430,7 @@ while true; do
     echo "  6)  Probe wake reason (run right after a wake)"
     echo "  7)  State (bundle, entitlements, preferences)"
     echo "  8)  DMG (signed + notarized)"
+    echo "  8m) App Store package (.pkg, sandboxed)"
     echo "  9)  Regenerate icon"
     echo "  10) Clean"
     echo "  11) Reset Automation consent"
@@ -425,7 +438,7 @@ while true; do
     echo "  13) What Sleepy's readers see (probe + status, read-only)"
     echo "  q)  Quit"
     echo ""
-    read -p "Select a task (1-13 or q): " input
+    read -p "Select a task (1-13, 2f/3f/8m, or q): " input
 
     # A failed task leaves the menu up — you almost always want another go at
     # it. Only the quit task ends the loop.

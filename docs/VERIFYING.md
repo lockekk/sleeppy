@@ -259,7 +259,14 @@ Put the default back when you're done:
 defaults write com.sleepy.app sleepMethod auto
 ```
 
-### 4b. The sandbox question
+### 4b. The sandbox question — **answered 2026-08-12**
+
+`iokit` slept an Apple Silicon Mac running macOS 26.5.2 from a build signed with
+`Resources/SleepyMAS.entitlements` and nothing else. No consent prompt, no
+subprocess, no root. The sandboxed build recorded the sleep in its own
+container, and with the method forced to `iokit` no fallback is constructed, so
+`IOPMSleepSystem` is the only thing that can have done it. `docs/APP_STORE.md`
+carries the reasoning; this section is kept as the way to reproduce it.
 
 ```bash
 ENTITLEMENTS=Resources/SleepyMAS.entitlements make app

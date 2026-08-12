@@ -98,19 +98,83 @@ The same binary was run unsandboxed for a baseline.
 
 Two results worth dwelling on.
 
-**The sleep route opens.** This is the whole question, and it is a pass. What the
-probe deliberately did not do is send the sleep command, so the last link is
-argued rather than observed: the kernel's check is `kIOClientPrivilegeLocalUser
-|| kIOClientPrivilegeAdministrator` against the calling task's audit token, which
-sandboxing does not alter, and the profile allows the user client with no
-per-method filter. `pmset`, holding no relevant entitlement, demonstrates the
-console-user path on this hardware. §4b of `docs/VERIFYING.md` is the human step
-that closes it.
+**The sleep route opens** — and, as of 2026-08-12, it also sleeps. See below.
+The probe deliberately stopped short of sending the sleep command, so for a
+while the last link was argued rather than observed: the kernel's check is
+`kIOClientPrivilegeLocalUser || kIOClientPrivilegeAdministrator` against the
+calling task's audit token, which sandboxing does not alter, and the profile
+allows the user client with no per-method filter. `pmset`, holding no relevant
+entitlement, demonstrates the console-user path on this hardware.
+
+The "no per-method filter" half of that was re-checked directly: neither
+`application.sb` nor `appsandbox-common.sb` mentions `iokit-external-method` or
+any other per-selector construct. The app sandbox gates *opening* a user client
+by class, and once the connection is held the sandbox has no further say in what
+is called on it. Nothing was denied during either probe run — the system log
+shows no sandbox violation for the probe process at all.
 
 **`pmset` was reachable too**, which was not expected — the sandbox does not
 block exec'ing it. That makes the old fallback design workable but pointless:
 the direct call is better on every axis, and a sandboxed GUI app spawning a
 system binary is a thing App Review can take an interest in for its own reasons.
+
+## The sleep itself, observed
+
+On 2026-08-12 a sandboxed build slept an Apple Silicon Mac running macOS 26.5.2.
+Not a probe and not an inference — the machine went to sleep and was woken again.
+
+- The bundle was built by `./run_task.sh sandbox`, signed with
+  `Resources/SleepyMAS.entitlements` and nothing else. `codesign -d` reports
+  `com.apple.security.app-sandbox` and no other key.
+- Its container held `sleepMethod = iokit`. That matters: `SleepMethod.iokit`
+  returns a bare `PowerManagementSleeper`, not a `FallbackSleeper`, so `pmset`
+  and the Apple event route are never constructed. Nothing else could have slept
+  the Mac.
+- No consent prompt appeared, no subprocess was spawned, and the process was not
+  root.
+- The sandboxed build recorded the sleep in its own container's `sleepHistory`
+  — 10.0s total, 0 restarts — which is also how it is known that the sandboxed
+  bundle, rather than a leftover direct build, is what ran.
+- The power log names the process that asked:
+
+  ```
+  2026-08-12 17:38:26 +1200 Sleep  Entering Sleep state due to 'Software Sleep pid=62916'
+  ```
+
+  PID 62916 was the sandboxed `Sleepy` itself, launched from
+  `build/Sleepy.app` at 17:38:08. Not a `pmset` subprocess, which would appear
+  under its own short-lived PID, and not `System Events`. `SleepRecord` does not
+  store the route, so this is where the route is actually readable — worth
+  knowing, because the history cannot answer the question on its own.
+
+The same sequence run against a non-sandboxed build slept the Mac as well, so
+both sides of the sandbox are now observed rather than argued.
+
+`IOPMSleepSystem` works inside the App Sandbox. The store question is closed.
+
+## A store build has one rung, not three
+
+`SleepMethod.auto` reads as a three-deep chain — IOKit, then `pmset`, then Apple
+events. Under the sandbox it is not one. Both fallbacks are dead, for different
+reasons, and neither death is visible from the code:
+
+- **`pmset sleepnow` is the same call, not a second one.** It makes the identical
+  `IOPMFindPowerManagement` + `IOPMSleepSystem` pair, from a child process that
+  inherits the sandbox and carries the same console-user status. If the kernel's
+  privilege check refuses the app, it refuses `pmset` for the same reason. That
+  the exec is *reachable* — which the table above measures — buys nothing here.
+- **The Apple event route cannot send its event.** It needs
+  `com.apple.security.automation.apple-events` and the `com.apple.systemevents`
+  temporary exception, and `Resources/SleepyMAS.entitlements` deliberately
+  carries neither.
+
+So the honest reading of the risk: if `IOPMSleepSystem` works sandboxed, the
+store build works and the chain never matters; if it does not, the store build
+cannot sleep at all and no fallback saves it. There is no partial outcome. That
+is not an argument against shipping — the evidence for the call is strong — but
+it is the reason §4b has to be done before a submission rather than after one.
+An app whose entire function is one button, failing on the first click, is a
+guideline 2.1 rejection.
 
 ## The one thing the sandbox does cost
 
@@ -168,13 +232,21 @@ pause and resume with the remaining time carried, the sleep history, the
 accidental-wake watch, the remote-login protection. Lead with those in the
 review notes rather than with "it sleeps the Mac".
 
-**Build mechanics.** `scripts/build_app.sh` ad-hoc signs and
-`scripts/deploy_macos.sh` produces a Developer ID DMG. Neither produces a store
-build: that needs an App Store Connect record, an Apple Distribution
-certificate, an `embedded.provisionprofile` inside the bundle, and upload via
-Transporter rather than `notarytool`. None of it is hard; none of it exists yet.
+**Build mechanics.** `scripts/build_mas.sh` now does this end to end: universal
+build, `LSApplicationCategoryType` added, `NSAppleEventsUsageDescription`
+removed, entitlements derived from the signing certificate, Apple Distribution
+signature, `productbuild` into an installer-signed `.pkg`. Verified end to end
+against the real certificates on 2026-08-12 — it produced a valid signed package.
 
-**Housekeeping.** `Info.plist` still reads `Copyright © 2026 someone.`
+Two things it cannot do for you:
+
+- **The provisioning profile.** Register an App ID for `com.sleepy.app`, create a
+  Mac App Store profile against it, download it, and pass
+  `PROFILE=…/Sleepy.provisionprofile`. Without one the script refuses; with
+  `SKIP_PROFILE=1` it builds a package that is good for checking the pipeline
+  and will not upload.
+- **The upload.** Transporter, or `xcrun altool --upload-app -f build/Sleepy.pkg
+  -t macos`, with App Store Connect credentials. Left manual on purpose.
 
 ## Reproducing this
 

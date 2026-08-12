@@ -31,10 +31,14 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 someone. All rights reserved.</string>
+	<string>Copyright © 2026 lockekk. All rights reserved.</string>
 	<!-- Shown in the consent prompt, and only ever reached by the Apple event
 	     sleep route: a pmset build never sends one and never asks. Required
-	     even so — without this key the request is refused before any prompt. -->
+	     even so — without this key the request is refused before any prompt.
+	     scripts/build_mas.sh strips it: a sandboxed store build cannot reach
+	     that route at all, so the string would promise a prompt that can
+	     never appear. LSApplicationCategoryType is added there for the same
+	     reason — it matters only to a submission. -->
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Sleepy needs permission to control System Events so it can put this Mac to sleep.</string>
 	<!-- How `Sleepy sleep` reaches the running app. The CLI hands the request
