@@ -81,9 +81,18 @@ Sentence-case subject saying what changed, then prose explaining why: what was
 wrong, what it cost, and what the fix gives up. Recent history is the register
 to match. No conventional-commit prefixes.
 
-Commit to `main` and push in the same step — no feature branch. Force-pushes,
-history rewrites, tags and releases are the exceptions, and get asked about
-first.
+**Only commit when asked to.** Finishing a change is not permission to commit
+it — leave the work in the tree, say what is uncommitted, and wait. Approval of
+the work itself is not approval to commit.
+
+**Commit only; never push.** When told to commit, commit and stop there.
+Pushing is a separate instruction, and so are force-pushes, history rewrites,
+tags and releases.
+
+**Commit to whatever branch is checked out.** Branching is theirs: never create
+a branch, never switch to one, and never assume `main` is where the work goes.
+Read the current branch and commit there. If it looks like the wrong branch for
+the change, say so and let them move it.
 
 Every commit ends with:
 
