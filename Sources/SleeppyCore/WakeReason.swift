@@ -35,8 +35,16 @@ public enum WakeReason: Equatable {
         let deliberateReasons = ["lid", "powerbutton", "power button", "pwrb", "acattach", "ac attach"]
         if deliberateReasons.contains(where: reason.contains) { return .deliberate }
 
-        if type.contains("hid") { return .hid }
-        if type.contains("user") { return .deliberate }
+        // `HID Activity` and `UserActivity Assertion` are one event in two
+        // vocabularies: an input device was touched. The same Mac reports both
+        // for the same USB wake — `smc.sysState.Wake(…) USB2_wake …` arrives
+        // typed either way, and on this one the second wording is the commoner
+        // of the two. Reading a wake type of `user` as intent therefore filed
+        // the exact case this feature exists for — a keyboard nudged awake — as
+        // deliberate, started no watch, and left the Mac awake until somebody
+        // came back to it. Intent is established by the reason strings above,
+        // which are checked first and still outrank this.
+        if type.contains("hid") || type.contains("user") { return .hid }
         if type.contains("network") { return .network }
 
         let scheduledTypes = ["alarm", "maintenance", "sleep timer", "sleepservice", "notification"]

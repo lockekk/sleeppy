@@ -13,6 +13,23 @@ final class WakeReasonTests: XCTestCase {
         XCTAssertTrue(WakeReason.hid.mayBeAccidental)
     }
 
+    /// Recorded verbatim from `IOPMrootDomain` on the Apple Silicon Mac this is
+    /// developed on, after a key press woke it from a USB keyboard. The same
+    /// machine's power log types that identical wake reason `HID Activity` at
+    /// some times and `UserActivity Assertion` at others — the second wording
+    /// twice as often as the first — so a wake type carrying "user" is the
+    /// accidental case, not a statement of intent. While it read as
+    /// `.deliberate`, no watch was ever started for a keyboard wake and the Mac
+    /// never went back to sleep on its own.
+    func testUserActivityAssertionIsAKeyboardWakeNotAnIntentionalOne() {
+        let reason = "smc.sysState.Wake(0x70070000) USB2_wake SMC.OutboxNotEmpty "
+            + "nub-spmi-a0.0x0B nub-spmi-a0.0x3F"
+        let classified = WakeReason.classify(
+            wakeType: "UserActivity Assertion", wakeReason: reason)
+        XCTAssertEqual(classified, .hid)
+        XCTAssertTrue(classified.mayBeAccidental)
+    }
+
     /// Opening the lid is HID activity too, but nobody does it by accident, so
     /// the reason has to outrank the type.
     func testLidAndPowerButtonAreDeliberateEvenWhenTypedAsHID() {
