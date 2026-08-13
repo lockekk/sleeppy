@@ -37,16 +37,35 @@ If you never stop moving the mouse, it never sleeps — that's the point, you're
 still working.
 
 The menu bar icon shows where it is: the countdown as a number, **red** for its
-last 5 seconds, then a filling row of dots as stillness accumulates. A paused
-sequence shows its held value dimmed and in brackets — `(3)`, or `(·)` if it was
-already down to waiting on the mouse.
+last 5 seconds, then a single cell filling upward — `⣀ ⣤ ⣶ ⣿` — as stillness
+accumulates, dropping back to `⣀` the moment the mouse moves. It fills rather
+than grows, so the icon never changes width and nothing beside it shifts. While
+your hand stays on the mouse the cell **pulses** instead of sitting there: the
+window is being bought back as fast as it's spent, and a still readout would
+look like the app had stopped rather than like it was waiting for you. A
+paused sequence shows its held value dimmed — `3`, or `⣀` if it was already
+down to waiting on the mouse.
 
 | Action | Result |
 |---|---|
 | Left click | Start the sequence · pause a running one · continue a paused one |
 | Right click | Menu: Sleep/Pause/Continue, Cancel Sleep, last sleep, sleep history, Preferences…, About, Quit |
 
+The menu carries shortcuts, live while it's open: **⌘S** to sleep, **⌘P** to
+pause and to continue, **⌘C** to cancel, plus the usual **⌘,** and **⌘Q**. These
+are menu key equivalents, not system-wide hotkeys — they work with the menu in
+front of you, not from another app. (Cancel would rather be ⌘. , but macOS reads
+that as Escape while a menu is open and closes the menu instead.)
+
 Both delays are configurable in Preferences, along with launch at login.
+
+### If one click is too easy to hit
+
+Turn on **Double-click to sleep** in Preferences and starting a sleep takes two
+clicks — as does continuing a paused one, since that's starting it again.
+Pausing stays a single click either way: a sleep already coming should never be
+harder to call off than it was to set going. The tooltip on the moon says which
+gesture it's currently waiting for.
 
 ## Sleeping again after an accidental wake
 
@@ -69,8 +88,11 @@ Macs, so anything unrecognised is treated as possibly accidental and watched.
 If something else puts the Mac to sleep first — the Apple menu, `pmset`, macOS
 idling out on its own — that's a fine outcome and the watch simply ends.
 
-The watch is silent: nothing appears in the menu bar until the cooldown runs out
-and the ordinary countdown starts, which is your last chance to catch it.
+The watch counts down in the menu bar while it runs — dimmed, as `2:34`, so it
+doesn't read as a sleep you asked for. Touching anything clears it, and **Cancel
+Sleep** in the right-click menu calls it off without touching the keyboard. When
+it reaches zero the ordinary countdown starts, which is your last chance to catch
+it.
 
 ## Sleep history
 

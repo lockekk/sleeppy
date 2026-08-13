@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SleeppyCore
 
 /// The menu bar item: icon, countdown readout, and the click that arms it.
@@ -11,6 +12,18 @@ final class StatusItemController: NSObject {
     /// How many past sleeps the History submenu lists.
     private static let recentCount = 5
 
+    /// How wide the item sits when there is no countdown in it.
+    ///
+    /// Left to size itself, an idle item is 31pt — the 15pt moon and 8pt either
+    /// side. That is a small target for a click that is the entire interface,
+    /// and it caps the tooltip too: `NSView.toolTip` covers the view's bounds
+    /// and can reach no further than the item does. This is 12.5pt either side
+    /// instead, which the neighbouring icons don't notice.
+    ///
+    /// The moon stays centred at any width — measured on this Mac at 36, 40, 44
+    /// and 48, equal gaps every time — so the number is free to move.
+    private static let idleWidth: CGFloat = 40
+
     /// Mirrors the left click, so the menu never offers a different verb from
     /// the one the icon is currently answering to.
     private let actionItem = NSMenuItem(title: "Sleep Now", action: nil, keyEquivalent: "")
@@ -21,13 +34,40 @@ final class StatusItemController: NSObject {
     private let historyItem = NSMenuItem(title: "Sleep History", action: nil, keyEquivalent: "")
     private let historySubmenu = NSMenu()
 
-    /// Left click — arm, pause, or resume, depending on where the sequence is.
+    /// What the two publishers last said. Kept so either can be re-rendered
+    /// without the other's news going stale; see `refresh()`.
+    private var phase: SleepPhase = .idle
+    private var watchRemaining: TimeInterval?
+
+    /// Decides whether the stillness readout is pulsing. Stateful across
+    /// frames, and reset whenever the sequence leaves the stillness wait.
+    private var blink = SettlingBlink()
+
+    /// A left click, with `NSEvent.clickCount` — what it means depends on the
+    /// phase and on the double-click setting, which is `ClickPolicy`'s business
+    /// rather than this one's.
+    var onClick: ((Int) -> Void)?
+    /// The menu's own item. A menu selection names its action and is deliberate
+    /// in a way a stray click is not, so it never asks for a second click.
     var onToggle: (() -> Void)?
     var onCancel: (() -> Void)?
     var onOpenPreferences: (() -> Void)?
 
-    init(history: SleepHistory) {
+    /// Whether starting a sleep currently takes a double click. Read when the
+    /// tooltip is built, so the setting is not invisible until a click fails to
+    /// do anything.
+    ///
+    /// Handed in at init rather than assigned afterwards like the callbacks
+    /// above, because the first render happens *during* init: as a settable
+    /// property it was still nil then, and the first tooltip of the session
+    /// said "click to sleep" on a Mac set to want two — right again from the
+    /// next phase change on, which made it look like a glitch rather than a
+    /// wiring order.
+    private let requiresDoubleClick: () -> Bool
+
+    init(history: SleepHistory, requiresDoubleClick: @escaping () -> Bool) {
         self.history = history
+        self.requiresDoubleClick = requiresDoubleClick
         super.init()
         configureButton()
         buildMenu()
@@ -61,8 +101,18 @@ final class StatusItemController: NSObject {
         // Assigned here rather than at the property, so the targets set at the
         // end of this method have an action to attach to.
         actionItem.action = #selector(toggleSleep)
+        // The key follows the verb, which changes with the phase; see
+        // `setAction`. It is set here as well so the item is never briefly
+        // shown without one.
+        actionItem.keyEquivalent = Self.sleepKey
         menu.addItem(actionItem)
         cancelItem.action = #selector(cancelSleep)
+        // ⌘C, and not the ⌘. this obviously wants to be: every key here is live
+        // only while the menu is tracking, and during tracking macOS reads ⌘.
+        // as Escape and dismisses the menu, so an item holding it can never be
+        // reached. Nothing in this menu copies anything, so the letter is free
+        // for the verb on the item.
+        cancelItem.keyEquivalent = "c"
         cancelItem.isHidden = true
         menu.addItem(cancelItem)
         menu.addItem(.separator())
@@ -136,7 +186,9 @@ final class StatusItemController: NSObject {
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
         } else {
-            onToggle?()
+            // Both clicks of a double click arrive here, as 1 and then 2. No
+            // event means no gesture to count, so it reads as a plain click.
+            onClick?(NSApp.currentEvent?.clickCount ?? 1)
         }
     }
 
@@ -175,14 +227,54 @@ final class StatusItemController: NSObject {
         NSApp.terminate(nil)
     }
 
-    /// Absolute thresholds rather than a fraction of the quiet window, so this
-    /// needs no knowledge of the configured total.
-    private static func settlingDots(_ quietRemaining: TimeInterval) -> Int {
+    /// The stillness wait, as a level filling upward inside one braille cell.
+    ///
+    /// It used to be a row of one, two, then three dots, which changed the
+    /// width of the item at every step — and since a twitch of the mouse buys
+    /// back the whole quiet window, the count kept collapsing to one and
+    /// climbing again, sliding the moon and every icon left of it back and
+    /// forth for as long as the wait lasted. One cell that fills instead of a
+    /// row that grows has no width to change: measured on this Mac, all 256
+    /// braille cells draw at exactly 8.89pt, which is not true of the obvious
+    /// alternatives — `█` is 0.66pt wider than the block characters below it,
+    /// and would have put the jump back in the last step before sleep.
+    ///
+    /// It is also within a point of a digit's width, so the handover from the
+    /// countdown barely moves the item either.
+    private static let settlingLevels = ["⣀", "⣤", "⣶", "⣿"]
+
+    /// Which rung is showing. Absolute thresholds rather than a fraction of the
+    /// quiet window, so this needs no knowledge of the configured total.
+    private static func settlingLevel(_ quietRemaining: TimeInterval) -> Int {
         switch quietRemaining {
         case ..<0.5: return 3
         case ..<1.0: return 2
-        default: return 1
+        case ..<1.5: return 1
+        default: return 0
         }
+    }
+
+    /// The dim half of the pulse. Faded rather than blanked: a cell that
+    /// vanishes and comes back reads as a fault, where one that breathes reads
+    /// as waiting. It is the same glyph either way, so nothing moves.
+    private static let pulsedRed = NSColor.systemRed.withAlphaComponent(0.3)
+
+    /// Sits the bottom of the cell level with the bottom of the moon.
+    ///
+    /// Measured rather than reasoned about: the button was rendered to a bitmap
+    /// and the lowest inked pixel of each found, for offsets from -3 to +1. The
+    /// two come out level anywhere in roughly -1.1 to -0.1, and this is the
+    /// middle of that band. An earlier value matched the *text* baseline
+    /// instead, which left the cell floating 3pt clear of the icon's feet.
+    ///
+    /// Note the sign: text moves up as this grows, so a negative offset lowers
+    /// the cell. Braille draws high in its em box, not low as its descender
+    /// suggests.
+    private static let brailleBaselineOffset: CGFloat = -0.6
+
+    /// Monospaced digits, or the countdown jitters as the glyphs change width.
+    private static var titleFont: NSFont {
+        .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     }
 
     /// The countdown turns red once it is down to this many seconds, so an
@@ -206,16 +298,32 @@ final class StatusItemController: NSObject {
     /// legible while the item is highlighted with the menu open.
     private func setTitle(_ text: String, color: NSColor? = nil) {
         guard let button = statusItem.button else { return }
+
+        // Content-sized whenever there is something to read, and never narrower
+        // than `idleWidth` when there isn't. A fixed length would clip a
+        // countdown; `variableLength` alone shrinks the item to the glyph.
+        statusItem.length = text.isEmpty ? Self.idleWidth : NSStatusItem.variableLength
         guard let color else {
             button.title = text
             return
         }
         button.attributedTitle = NSAttributedString(
             string: text,
+            attributes: [.font: Self.titleFont, .foregroundColor: color]
+        )
+    }
+
+    /// The stillness readout, which needs a baseline nudge the other titles
+    /// don't. Never empty, so the idle width never applies.
+    private func setBraille(_ cell: String, color: NSColor) {
+        guard let button = statusItem.button else { return }
+        statusItem.length = NSStatusItem.variableLength
+        button.attributedTitle = NSAttributedString(
+            string: " " + cell,
             attributes: [
-                .font: NSFont.monospacedDigitSystemFont(
-                    ofSize: NSFont.systemFontSize, weight: .regular),
+                .font: Self.titleFont,
                 .foregroundColor: color,
+                .baselineOffset: Self.brailleBaselineOffset,
             ]
         )
     }
@@ -223,13 +331,81 @@ final class StatusItemController: NSObject {
     /// Reflects a phase in the menu bar. Called on every tick, so it does no
     /// work beyond setting a title and a tooltip.
     func render(_ phase: SleepPhase) {
+        self.phase = phase
+        refresh()
+    }
+
+    /// Seconds left of the wake watch, or nil when nothing is being watched.
+    /// Called once a second while a watch runs.
+    func renderWatch(_ remaining: TimeInterval?) {
+        watchRemaining = remaining
+        refresh()
+    }
+
+    /// The driver's phase and the watch's countdown are published by two
+    /// different objects that neither know about each other, and they share one
+    /// line of menu bar. The phase wins whenever a sequence is running: a watch
+    /// only ever runs while the driver is idle, and the instant it ends it arms
+    /// the driver, whose own readout takes the line over.
+    private func refresh() {
+        // The pulse is measured across frames of one stillness wait. Anywhere
+        // else the history is stale, and a wait that opened on the dim half of
+        // an old pulse would flicker on its first frame.
+        if case .settling = phase {} else { blink.reset() }
+
+        if case .idle = phase, let watchRemaining {
+            applyWatch(watchRemaining)
+        } else {
+            apply(phase)
+        }
+    }
+
+    /// The Mac woke on its own and nothing has been touched since.
+    ///
+    /// Dimmed and in `m:ss`, so it reads as distinct from the sleep somebody
+    /// asked for: that one counts bare seconds and turns red. Nothing is
+    /// imminent here — any input at all calls this off — and it should not look
+    /// as though it is.
+    private func applyWatch(_ remaining: TimeInterval) {
+        guard let button = statusItem.button else { return }
+        let readout = WakeWatchReadout.title(remaining: remaining)
+        setTitle(" \(readout)", color: .secondaryLabelColor)
+        button.toolTip = "Woke untouched — sleeping in \(readout) · touch anything to cancel"
+        setAction("Sleep Now", key: Self.sleepKey)
+        // The watch is the one thing on screen that nobody asked for, so the
+        // way out of it stays in the menu rather than depending on the user
+        // knowing that touching the mouse is enough.
+        cancelItem.isHidden = false
+    }
+
+    /// ⌘S starts a sleep; ⌘P holds one and lets it go again, the way a play
+    /// button is also the pause button. Both are only live while the menu is
+    /// open — a status menu's key equivalents are not system-wide hotkeys.
+    private static let sleepKey = "s"
+    private static let pauseKey = "p"
+
+    /// The action item's verb and its key, always together: an item whose title
+    /// changes with the phase but whose shortcut doesn't would be lying about
+    /// one of the two.
+    private func setAction(_ title: String, key: String) {
+        actionItem.title = title
+        actionItem.keyEquivalent = key
+    }
+
+    /// Names the gesture that starts or continues a sleep, so the tooltips ask
+    /// for the one that will actually work.
+    private var startGesture: String {
+        requiresDoubleClick() ? "double-click" : "click"
+    }
+
+    private func apply(_ phase: SleepPhase) {
         guard let button = statusItem.button else { return }
 
         switch phase {
         case .idle:
             setTitle("")
-            button.toolTip = "Sleeppy — click to sleep"
-            actionItem.title = "Sleep Now"
+            button.toolTip = "Sleeppy — \(startGesture) to sleep"
+            setAction("Sleep Now", key: Self.sleepKey)
             cancelItem.isHidden = true
 
         case let .counting(remaining):
@@ -237,34 +413,47 @@ final class StatusItemController: NSObject {
             let urgent: NSColor? = seconds <= Self.urgentSeconds ? .systemRed : nil
             setTitle(" \(seconds)", color: urgent)
             button.toolTip = "Sleeping shortly — click to pause"
-            actionItem.title = "Pause Sleep"
+            setAction("Pause Sleep", key: Self.pauseKey)
             cancelItem.isHidden = false
 
         case let .settling(quietRemaining):
-            // Dots fill up as stillness accumulates and drop back to one the
-            // moment the mouse moves, so the reset is visible rather than the
-            // item just sitting there looking stuck. Red throughout: this is
-            // strictly closer to sleep than the last red second of countdown.
-            setTitle(" " + String(repeating: "·", count: Self.settlingDots(quietRemaining)),
-                     color: .systemRed)
+            // The cell fills as stillness accumulates and drops back to its
+            // bottom rung the moment the mouse moves, so the reset is visible
+            // rather than the item just sitting there looking stuck. Red
+            // throughout: this is strictly closer to sleep than the last red
+            // second of countdown.
+            //
+            // A hand that never comes off holds the cell on that bottom rung
+            // indefinitely, where nothing about it changes and it reads as
+            // stopped. Pulsing while the input keeps arriving says otherwise.
+            let dimmed = blink.shouldDim(quietRemaining: quietRemaining, now: CACurrentMediaTime())
+            setBraille(Self.settlingLevels[Self.settlingLevel(quietRemaining)],
+                       color: dimmed ? Self.pulsedRed : .systemRed)
             button.toolTip = "Waiting for the mouse to hold still — click to pause"
-            actionItem.title = "Pause Sleep"
+            setAction("Pause Sleep", key: Self.pauseKey)
             cancelItem.isHidden = false
 
         case let .paused(remaining):
             // A dimmed colour rather than brackets or a pause glyph: the readout
             // keeps saying what it was saying, visibly held. Never red — nothing
             // is imminent while it is paused.
-            let held = remaining > 0 ? "\(Self.displayedSeconds(remaining))" : "·"
-            setTitle(" \(held)", color: .secondaryLabelColor)
-            button.toolTip = "Paused — click to continue"
-            actionItem.title = "Continue Sleep"
+            //
+            // Zero remaining means it was held during the stillness wait, and
+            // resuming starts that wait over, so it is held at the bottom rung
+            // rather than at a level it will not come back to.
+            if remaining > 0 {
+                setTitle(" \(Self.displayedSeconds(remaining))", color: .secondaryLabelColor)
+            } else {
+                setBraille(Self.settlingLevels[0], color: .secondaryLabelColor)
+            }
+            button.toolTip = "Paused — \(startGesture) to continue"
+            setAction("Continue Sleep", key: Self.pauseKey)
             cancelItem.isHidden = false
 
         case .sleeping:
             setTitle("")
             button.toolTip = "Going to sleep…"
-            actionItem.title = "Sleep Now"
+            setAction("Sleep Now", key: Self.sleepKey)
             cancelItem.isHidden = true
         }
     }

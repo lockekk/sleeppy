@@ -23,7 +23,7 @@ it means when it doesn't.
 make test
 ```
 
-**Expect:** 161 tests, all passing. This much is confirmed — it compiles and the
+**Expect:** 179 tests, all passing. This much is confirmed — it compiles and the
 suite is green on an Apple Silicon Mac, so the IOKit bridging in
 `WakeReason.swift` and the `NSGridView` row indices in
 `PreferencesWindowController.swift` are past the compiler at least.
@@ -46,8 +46,8 @@ to work in.
 | Step | Expect |
 |---|---|
 | Left click the moon | Countdown appears: `30`, counting down |
-| Left click again at ~20 | `(20)`, dimmed and bracketed — held, not counting |
-| Wait 30 seconds | Still `(20)`. It must not move |
+| Left click again at ~20 | `20`, dimmed — held, not counting |
+| Wait 30 seconds | Still a dimmed `20`. It must not move |
 | Left click again | Resumes at `20` and counts down from there, **not** from 30 |
 | Right click while paused | Menu reads **Continue Sleep**, with **Cancel Sleep** below it |
 | Click **Cancel Sleep** | Icon goes blank, sequence over |
@@ -58,25 +58,77 @@ If it restarts at 30, the remaining time isn't being carried.
 ### Pausing after the countdown
 
 Set the countdown to 5 and the stillness window to 3. Click, then keep the mouse
-moving until the digits give way to dots (`·`, `··`, `···`).
+moving until the digits give way to the filling cell (`⣀`, `⣤`, `⣶`, `⣿`).
 
-- Click while the dots are showing → `(·)`.
-- Click again → back to dots, still waiting on the mouse.
+- Click while the cell is showing → a dimmed `⣀`.
+- Click again → back to the cell, still waiting on the mouse.
 - Stop moving → it sleeps.
+
+**Watch the icons to the left of the moon.** The cell fills instead of growing,
+so nothing in the menu bar may shift while the mouse is moving — a twitch drops
+the level back to `⣀` and that must not move anything.
+
+**Keep the mouse moving and watch the cell itself.** It should pulse — solid,
+faded, solid, about twice a second — for as long as input keeps arriving, and go
+solid within half a second of your hand coming off. A pinned window is the case
+that matters: keep moving continuously, so the level never climbs, and the pulse
+is the only thing saying the app is still listening. It must never pulse while
+the level is actually climbing.
+
+### Menu shortcuts
+
+Right click the moon and drive it from the keyboard, without releasing to a
+mouse click.
+
+| Menu state | Key | Expect |
+|---|---|---|
+| Idle | **⌘S** | Menu closes, countdown starts |
+| Counting | **⌘P** | Held, dimmed — the item read **Pause Sleep** |
+| Paused | **⌘P** | Continues from where it was held |
+| Anything running | **⌘C** | Sequence over, icon blank |
+
+The key follows the verb on the item, so the shortcut shown beside it is always
+the one that does what the item says. They are live only while the menu is open:
+pressing ⌘S with the menu closed must do **nothing**, from any app.
+
+Cancel is **⌘C** and not the ⌘. it ought to be. Every key here is live only
+while the menu is tracking, and during tracking macOS reads ⌘. as Escape and
+dismisses the menu — an item holding it is never reached. If you try ⌘. and see
+the menu close with nothing cancelled, that is the system, not this app.
+
+### Double-click to sleep
+
+Tick **Double-click to sleep** in Preferences. The setting only guards the way
+*in*, so the asymmetry is the thing to check.
+
+| Step | Expect |
+|---|---|
+| Single click the moon | Nothing at all. No countdown |
+| Double click | Countdown starts |
+| Single click while counting | Pauses — one click, same as ever |
+| Single click while paused | Nothing. It stays held |
+| Double click while paused | Continues from where it was held |
+| Hover the moon while idle | Tooltip reads "double-click to sleep" |
+| Right click → **Sleep Now** | Arms on that one selection — the menu never asks twice |
+
+Then untick it and confirm a single click arms again. With it off, a double
+click is *one* action, not two: it starts the sequence and must not pause it
+half a second later.
 
 ---
 
 ## 2. The countdown turns red
 
 With the countdown at 30: digits `30` down to `6` draw in the normal menu bar
-colour, `5` through `1` in red. The dots that follow are red too.
+colour, `5` through `1` in red. The cell that follows is red too, at every
+level.
 
 Check it in **both** light and dark mode, and with the menu open (right click and
 hold) — a red title on a highlighted menu bar item is the one case where
 contrast could be poor.
 
-If you'd rather the dots weren't red, that's one line in
-`StatusItemController.render`.
+If you'd rather the cell weren't red, that's one line in
+`StatusItemController.apply`.
 
 ---
 
@@ -86,8 +138,9 @@ Turn on **Sleep again after an accidental wake** in Preferences and set **If
 untouched for** to `15` seconds — the minimum, so tests take seconds rather than
 minutes. Put the real value back when you're done.
 
-The watch is deliberately invisible in the menu bar. What you observe is the
-*end* of it: the ordinary countdown appearing on its own, followed by sleep.
+The watch shows in the menu bar as a dimmed `m:ss` — `0:15` down to `0:01` at
+this setting. It is the readout to watch: the ordinary countdown that follows is
+only the last five seconds of the sequence.
 
 ### 3a. The wake it should act on
 
@@ -98,8 +151,9 @@ pmset sleepnow
 Wait for the screen to go dark, then **tap one key** to wake it — and then don't
 touch anything at all. Watch the menu bar.
 
-**Expect:** roughly 15 seconds of nothing, then the countdown appears by itself,
-runs down, and the Mac sleeps again.
+**Expect:** a dimmed `0:15` appears beside the moon and counts down to `0:01`,
+then the ordinary countdown takes over — bare seconds, red — and the Mac sleeps
+again.
 
 > If your Mac asks for a password on wake, leave the lock screen alone. Typing
 > your password is input, and it will (correctly) call the watch off.
@@ -108,8 +162,10 @@ runs down, and the Mac sleeps again.
 
 Same thing, but about 3 seconds after waking, nudge the mouse once.
 
-**Expect:** nothing ever happens. No countdown, no sleep. A single nudge is
-enough — that's the rule you asked for.
+**Expect:** the `m:ss` readout disappears within a second of the nudge and
+nothing else ever happens — no countdown, no sleep. A single nudge is enough,
+which is the rule you asked for; the readout vanishing is how you can tell it
+was heard.
 
 ### 3c. The wake it should ignore
 

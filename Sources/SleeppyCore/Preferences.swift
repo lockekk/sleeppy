@@ -12,6 +12,7 @@ public final class Preferences {
         public static let autoSleepAfterWake = "autoSleepAfterWake"
         public static let wakeCooldownSeconds = "wakeCooldownSeconds"
         public static let protectRemoteSessions = "protectRemoteSessions"
+        public static let doubleClickToSleep = "doubleClickToSleep"
         public static let sleepMethod = "sleepMethod"
     }
 
@@ -31,6 +32,7 @@ public final class Preferences {
             Key.autoSleepAfterWake: WakeWatcher.Config.default.isEnabled,
             Key.wakeCooldownSeconds: WakeWatcher.Config.default.cooldown,
             Key.protectRemoteSessions: WakeWatcher.Config.default.protectsRemoteSessions,
+            Key.doubleClickToSleep: false,
             Key.sleepMethod: SleepMethod.default.rawValue,
         ])
     }
@@ -88,6 +90,16 @@ public final class Preferences {
     public var protectRemoteSessions: Bool {
         get { defaults.bool(forKey: Key.protectRemoteSessions) }
         set { defaults.set(newValue, forKey: Key.protectRemoteSessions) }
+    }
+
+    /// Whether starting a sleep takes a double click. Off by default: one click
+    /// is the whole interface, and a second one is only worth asking for from
+    /// someone a stray click has actually cost.
+    ///
+    /// Stopping one is never governed by this — see `ClickPolicy`.
+    public var doubleClickToSleep: Bool {
+        get { defaults.bool(forKey: Key.doubleClickToSleep) }
+        set { defaults.set(newValue, forKey: Key.doubleClickToSleep) }
     }
 
     /// Deliberately not in the Preferences window: a way to test both routes on

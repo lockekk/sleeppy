@@ -14,7 +14,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var configOverride: SleepCoordinator.Config?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = StatusItemController(history: history)
+        statusItem = StatusItemController(
+            history: history,
+            // Read per call, so the tooltip is right on the first render of the
+            // session and follows the setting from then on.
+            requiresDoubleClick: { [preferences] in preferences.doubleClickToSleep }
+        )
         driver = SleepDriver(
             configProvider: { [weak self] in
                 guard let self else { return SleepCoordinator.Config.default }
@@ -38,23 +43,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         driver.onSleepFailure = { [weak self] error in
             self?.presentSleepFailure(error)
         }
+        wakeWatcher.onWatchChange = { [weak statusItem] remaining in
+            // A sleep nobody asked for should be visible while it is coming,
+            // not only in the five seconds at the end of it.
+            statusItem?.renderWatch(remaining)
+        }
         wakeWatcher.onSleepRequested = { [weak driver] in
             // Into the normal sequence rather than straight to `pmset`, so an
             // automatic sleep gets the same stillness check, the same history
             // entry, and the same last chance to pause it as a clicked one.
             driver?.arm()
         }
+        statusItem.onClick = { [weak self] clickCount in
+            guard let self else { return }
+            self.perform(ClickPolicy.action(
+                phase: self.driver.phase,
+                clickCount: clickCount,
+                // Read per click rather than held, so the setting takes effect
+                // the moment it is ticked.
+                requiresDoubleClick: self.preferences.doubleClickToSleep
+            ))
+        }
         statusItem.onToggle = { [weak self] in
             guard let self else { return }
-            // Only an arming click is worth asking about. Pausing or resuming
-            // a sequence already under way disconnects nobody, and a prompt on
-            // every click would be unusable.
-            if case .idle = self.driver.phase, !self.confirmSleepWithRemoteSessions() { return }
-            // A click is input, so the watch would call itself off within the
-            // second anyway — but the user taking the wheel should not depend
-            // on a tick landing first.
-            self.wakeWatcher.cancel()
-            self.driver.toggle()
+            // The menu item says what it does and takes a deliberate selection
+            // to reach, so it acts on one activation whatever the setting is.
+            self.perform(ClickPolicy.action(
+                phase: self.driver.phase, clickCount: 1, requiresDoubleClick: false))
         }
         statusItem.onCancel = { [weak self] in
             self?.wakeWatcher.cancel()
@@ -62,6 +77,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusItem.onOpenPreferences = { [weak self] in
             self?.showPreferences()
+        }
+    }
+
+    /// Carries out what a click meant.
+    ///
+    /// Every click ends the wake watch, including the ones that do nothing else
+    /// — the first click of a double click is still somebody at the machine. A
+    /// click is input, so the watch would call itself off within the second
+    /// anyway, but the user taking the wheel should not wait on a tick.
+    private func perform(_ action: ClickAction) {
+        wakeWatcher.cancel()
+
+        switch action {
+        case .ignore:
+            break
+        case .arm:
+            // Only an arming click is worth asking about. Pausing or resuming a
+            // sequence already under way disconnects nobody, and a prompt on
+            // every click would be unusable.
+            guard confirmSleepWithRemoteSessions() else { return }
+            driver.arm()
+        case .pause:
+            driver.pause()
+        case .resume:
+            driver.resume()
         }
     }
 

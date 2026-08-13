@@ -19,6 +19,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         checkboxWithTitle: "Sleep again if no action for", target: nil, action: nil)
     private let cooldownField = NSTextField()
     private let cooldownStepper = NSStepper()
+    private let doubleClickCheckbox = NSButton(
+        checkboxWithTitle: "Double-click to sleep", target: nil, action: nil)
     private let remoteSessionCheckbox = NSButton(
         checkboxWithTitle: "Keep awake during SSH sessions", target: nil, action: nil)
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
@@ -85,6 +87,11 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
 
         autoSleepCheckbox.target = self
         autoSleepCheckbox.action = #selector(autoSleepToggled)
+        doubleClickCheckbox.target = self
+        doubleClickCheckbox.action = #selector(doubleClickToggled)
+        doubleClickCheckbox.toolTip =
+            "Stopping a sleep stays a single click, so a sleep already coming "
+            + "is never harder to call off than it was to start."
         remoteSessionCheckbox.target = self
         remoteSessionCheckbox.action = #selector(remoteSessionsToggled)
         launchAtLoginCheckbox.target = self
@@ -104,6 +111,9 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         let grid = NSGridView(views: [
             [label("Wait before sleeping:"), row(countdownField, countdownStepper), label("seconds")],
             [label("Then mouse still for:"), row(quietField, quietStepper), label("seconds")],
+            // Sits with the timings: all three are about the sleep you ask for,
+            // and this one is how you ask.
+            [doubleClickCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
             [autoSleepRow, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
             [remoteSessionCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
             [launchAtLoginCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
@@ -115,7 +125,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         // The full-width rows start at the left edge with everything else, and
         // span all three columns so their text is not clipped by the narrow
         // "seconds" column.
-        for spanningRow in [2, 3, 4] {
+        for spanningRow in [2, 3, 4, 5] {
             grid.mergeCells(inHorizontalRange: NSRange(location: 0, length: 3),
                             verticalRange: NSRange(location: spanningRow, length: 1))
         }
@@ -179,6 +189,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         cooldownField.doubleValue = preferences.wakeCooldownSeconds
         cooldownStepper.doubleValue = preferences.wakeCooldownSeconds
         updateCooldownAvailability()
+        doubleClickCheckbox.state = preferences.doubleClickToSleep ? .on : .off
         remoteSessionCheckbox.state = preferences.protectRemoteSessions ? .on : .off
         launchAtLoginCheckbox.state = LoginItem.isEnabled ? .on : .off
     }
@@ -213,6 +224,15 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     @objc private func autoSleepToggled(_ sender: NSButton) {
         preferences.autoSleepAfterWake = sender.state == .on
         updateCooldownAvailability()
+    }
+
+    /// `onChange()` here, unlike the other checkboxes: this one changes what a
+    /// click means, and a sequence already counting down was started under the
+    /// old rule. Cancelling it leaves nothing running whose next click would
+    /// answer to a gesture the user has just changed.
+    @objc private func doubleClickToggled(_ sender: NSButton) {
+        preferences.doubleClickToSleep = sender.state == .on
+        onChange()
     }
 
     /// No `onChange()` either: this is read at the moment of a click and at the

@@ -24,6 +24,15 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(preferences.config, .default)
     }
 
+    /// One click is the interface unless the user says otherwise: a second one
+    /// is a cost paid on every single sleep, to prevent a mistake most people
+    /// will never make.
+    func testDoubleClickToSleepIsOffUntilAskedFor() {
+        XCTAssertFalse(preferences.doubleClickToSleep)
+        preferences.doubleClickToSleep = true
+        XCTAssertTrue(Preferences(defaults: defaults).doubleClickToSleep)
+    }
+
     func testRoundTripsValues() {
         preferences.countdownSeconds = 12
         preferences.quietSeconds = 3.5
