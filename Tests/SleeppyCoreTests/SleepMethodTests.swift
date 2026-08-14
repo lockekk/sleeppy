@@ -10,8 +10,10 @@ final class SleepMethodTests: XCTestCase {
         XCTAssertEqual(SleepMethod.default, .auto)
         XCTAssertEqual(SleepMethod(rawValue: "auto"), .auto)
         XCTAssertEqual(SleepMethod(rawValue: "iokit"), .powerManagement)
+        #if !SLEEPPY_STORE
         XCTAssertEqual(SleepMethod(rawValue: "pmset"), .pmset)
         XCTAssertEqual(SleepMethod(rawValue: "applescript"), .appleScript)
+        #endif
     }
 
     /// Each route has to stay addressable by name, since testing one against a
@@ -19,10 +21,48 @@ final class SleepMethodTests: XCTestCase {
     func testEveryRouteHasADistinctName() {
         let names = SleepMethod.allCases.map(\.rawValue)
         XCTAssertEqual(Set(names).count, names.count, "\(names)")
+        #if SLEEPPY_STORE
+        XCTAssertEqual(SleepMethod.allCases.count, 2)
+        #else
         XCTAssertEqual(SleepMethod.allCases.count, 4)
+        #endif
+    }
+
+    // MARK: - The store shape
+
+    /// A store build has one route, and `auto` is it. The two rungs below were
+    /// unreachable under the sandbox, so `auto` there is not a chain that never
+    /// falls through — it is a single sleeper, with nothing compiled in behind
+    /// it. docs/SHIPPING.md §3.4 and §3.5.
+    func testAutoIsASingleRouteInAStoreBuild() {
+        let sleeper = SleepMethod.auto.makeSleeper()
+        #if SLEEPPY_STORE
+        XCTAssertTrue(sleeper is PowerManagementSleeper, "\(type(of: sleeper))")
+        XCTAssertFalse(sleeper is FallbackSleeper)
+        #else
+        XCTAssertTrue(sleeper is FallbackSleeper, "\(type(of: sleeper))")
+        #endif
+    }
+
+    /// A history written by a direct build has to stay readable by a store one,
+    /// which is why `SleepRoute` keeps every case in both shapes even where the
+    /// route that produced it no longer exists.
+    func testEveryRouteStillDecodesInBothShapes() {
+        XCTAssertEqual(SleepRoute(rawValue: "iokit"), .powerManagement)
+        XCTAssertEqual(SleepRoute(rawValue: "pmset"), .pmset)
+        XCTAssertEqual(SleepRoute(rawValue: "applescript"), .appleScript)
+    }
+
+    /// `defaults write sleepMethod pmset` left behind by a direct build must not
+    /// leave a store build with no route at all. Unknown wording falls back to
+    /// the default, which is the one route it has.
+    func testAnUnknownStoredMethodFallsBackToAuto() {
+        XCTAssertEqual(SleepMethod(rawValue: "nonsense") ?? .default, .auto)
     }
 
     // MARK: - Fallback
+
+    #if !SLEEPPY_STORE
 
     func testFallbackIsNotUsedWhenThePrimarySucceeds() {
         let primary = RecordingSleeper()
@@ -175,6 +215,8 @@ final class SleepMethodTests: XCTestCase {
             .errorDescription ?? ""
         XCTAssertTrue(message.contains("-42"), message)
     }
+
+    #endif
 
     /// The kernel wants root or the console user. Saying so beats printing a
     /// bare IOReturn at somebody who has fast-user-switched away.

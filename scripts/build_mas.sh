@@ -194,8 +194,13 @@ fi
 # not own, so the host-arch shortcut that the test builds allow has no place
 # here.
 
+# STORE=1 drops the pmset and Apple event rungs from the binary. The sandbox
+# could not reach either one, so nothing is lost; what is gained is a bundle
+# whose contents match what its Info.plist and entitlements claim — no compiled
+# Apple event under a plist with NSAppleEventsUsageDescription stripped, and no
+# sandboxed GUI app spawning /usr/bin/pmset. docs/SHIPPING.md §3.4, §3.5.
 echo "==> Building universal release"
-ARCHS="arm64 x86_64" "$REPO_ROOT/scripts/build_app.sh"
+STORE=1 ARCHS="arm64 x86_64" "$REPO_ROOT/scripts/build_app.sh"
 
 # ------------------------------------------------------------- Info.plist ----
 #

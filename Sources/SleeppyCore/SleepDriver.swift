@@ -52,7 +52,12 @@ public final class SleepDriver {
     public init(
         configProvider: @escaping () -> SleepCoordinator.Config,
         mouse: MouseActivityMonitoring = SystemMouseActivityMonitor(),
-        sleeper: SystemSleeping = PMSetSleeper(),
+        // The route that ships. This default long outlived the period when
+        // `pmset` was the way in, and every caller that matters passes its own
+        // sleeper — the app hands over `preferences.sleepMethod.makeSleeper()`
+        // and the tests inject a recorder — so it was only ever wrong in
+        // principle. It is also the one route a store build still has.
+        sleeper: SystemSleeping = PowerManagementSleeper(),
         scheduler: CallbackScheduler = MainQueueScheduler(),
         history: SleepHistory? = nil,
         // Fast enough to honour a 2-second quiet window to within a tenth of a

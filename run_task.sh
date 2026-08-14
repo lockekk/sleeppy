@@ -10,7 +10,7 @@
 #     outputs/Sleeppy_1.0.0_macos_universal.dmg
 #     outputs/Sleeppy_1.0.0_macos_universal.pkg
 #
-# Five tasks: build it and run it here, build the two artifacts that leave this
+# Six tasks: build it and run it here, build the artifacts that leave this
 # machine, run the tests, and throw the scratch away. Everything else that used
 # to be a task was a one-liner wearing a number:
 #
@@ -23,6 +23,10 @@
 # Options, as environment variables:
 #
 #     SANDBOX=1     task 1 builds under App Store entitlements, still runnable
+#     STORE=1       any build task drops the pmset and Apple event routes, as
+#                   the store package does. Task 3 sets it for you; task 6 is
+#                   the DMG of that same shape. SANDBOX=1 STORE=1 ./run_task.sh 1
+#                   is the closest runnable thing to what the store receives.
 #     ARCHS="..."   override the architectures a task picked for you
 #     VERSION=1.1.0 override the VERSION file
 #
@@ -213,10 +217,14 @@ check_signing_asc() {
 OUTPUT_DIR="outputs"
 
 finalize_artifact() {
-    local source_file="$1" ext="$2" arch="${3:-universal}"
+    local source_file="$1" ext="$2" arch="${3:-universal}" suffix="${4:-}"
     local version
     version="$(cat VERSION 2>/dev/null || echo 0.0.0)"
-    local final_name="${APP_NAME}_${version}_macos_${arch}.${ext}"
+    # The suffix exists so the two DMGs can sit in the same folder without one
+    # silently replacing the other. They are the same version of the same app
+    # and differ only in what was compiled into them, which is exactly the
+    # difference a filename has to carry.
+    local final_name="${APP_NAME}_${version}_macos_${arch}${suffix}.${ext}"
 
     if [ ! -f "$source_file" ]; then
         echo "Error: expected an artifact at $source_file, found none." >&2
@@ -302,8 +310,32 @@ process_input() {
             check_signing_dmg || return 1
             echo "--- SIGNED DMG (not notarized) ---"
             echo "For machines you own. Any other Mac refuses a download of it."
-            ALLOW_UNNOTARIZED=1 ./scripts/deploy_macos.sh || return 1
+            echo "All three sleep routes: IOKit, then pmset, then Apple events."
+            # STORE is emptied rather than merely left alone. This is the build
+            # that goes to other people, and if it is ever exported in a shell
+            # — task 6 is one command away — it must not quietly ship a
+            # stripped app under the public name.
+            STORE= ALLOW_UNNOTARIZED=1 ./scripts/deploy_macos.sh || return 1
             finalize_artifact "build/${APP_NAME}.dmg" dmg || return 1
+            ;;
+
+        # The store shape, in something that runs. The .pkg from task 3 cannot
+        # be launched on this Mac at all — Apple Distribution signatures are
+        # only valid through the store — so without this there is no way to use
+        # the app as the store will ship it before Apple has shipped it.
+        # Signed, not notarized, like task 2 — this runner builds, it does not
+        # release. Carried to another Mac the DMG needs one right-click ▸ Open
+        # over there; `STORE=1 make dmg` is the notarized form of the same
+        # shape if that ever stops being worth the click.
+        6|"dmg-store"|"mine")
+            check_base || return 1
+            check_signing_dmg || return 1
+            echo "--- SIGNED DMG, STORE SHAPE (not notarized) ---"
+            echo "One sleep route: IOKit only. pmset and the Apple event route"
+            echo "are not in this binary. Same code the .pkg is built from, in"
+            echo "a signature a Mac will actually run."
+            STORE=1 ALLOW_UNNOTARIZED=1 ./scripts/deploy_macos.sh || return 1
+            finalize_artifact "build/${APP_NAME}.dmg" dmg universal _store || return 1
             ;;
 
         3|"asc"|"mas"|"store"|"pkg")
@@ -363,13 +395,14 @@ while true; do
     echo "          Sleeppy Build & Task Runner              "
     echo "=================================================="
     echo "  1)  Build & Run          (this Mac)"
-    echo "  2)  DMG                  (signed, machines you own)"
+    echo "  2)  DMG                  (signed, to hand out — all three routes)"
     echo "  3)  App Store package    (upload ready)"
     echo "  4)  Test"
     echo "  5)  Clean"
+    echo "  6)  DMG, store shape     (signed, for you — task 2 built like task 3)"
     echo "  q)  Quit"
     echo ""
-    read -p "Select a task (1-5 or q): " input
+    read -p "Select a task (1-6 or q): " input
 
     # A failed task leaves the menu up — you almost always want another go at
     # it. Only the quit task ends the loop.

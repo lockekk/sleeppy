@@ -28,7 +28,7 @@ make clean
 The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
 `swift build` and `swift test` work directly.
 
-`./run_task.sh` is the menu. Five tasks, because there are only five things
+`./run_task.sh` is the menu. Six tasks, because there are only six things
 worth a line:
 
 ```bash
@@ -37,10 +37,12 @@ worth a line:
 ./run_task.sh 3     # App Store package, upload ready
 ./run_task.sh 4     # the test suite
 ./run_task.sh 5     # clean
+./run_task.sh 6     # DMG of the store shape — task 2 built the way task 3 is
 ```
 
-Names work too — `run`, `dmg`, `asc`, `test`, `clean` — and a named task exits
-with that task's own status, so they chain with `&&` and CI can call them.
+Names work too — `run`, `dmg`, `asc`, `test`, `clean`, `dmg-store` — and a named
+task exits with that task's own status, so they chain with `&&` and CI can call
+them.
 
 Tasks 2 and 3 move their artifact into `outputs/`, named with the version:
 
@@ -298,10 +300,22 @@ volume.
 
 Two paths produce a DMG and they are not interchangeable:
 
-| | notarizes | good for |
-|---|---|---|
-| `./run_task.sh 2` | no | machines you own |
-| `make dmg` | yes, and staples | anyone |
+| | notarizes | sleep routes | good for |
+|---|---|---|---|
+| `./run_task.sh 2` | no | all three | machines you own |
+| `./run_task.sh 6` | no | IOKit only | you, to run what the store gets |
+| `make dmg` | yes, and staples | all three | anyone |
+
+Task 6 exists because the `.pkg` cannot be launched here at all — an Apple
+Distribution signature is only valid through the store — so it is the only way
+to *use* the stripped build before Apple ships it. It carries the `_store`
+suffix in `outputs/` so the two DMGs never overwrite each other.
+
+Like task 2 it is signed but not notarized, because the runner builds rather
+than releases. Carried to another Mac that costs one right-click ▸ Open the
+first time, Gatekeeper having no notarization ticket to check. `STORE=1 make
+dmg` is the same shape through the release path, notarized and stapled the way
+`make dmg` always is.
 
 The runner's version skips notarization on purpose. `run_task.sh` is for
 building, running and installing while developing, and it gets invoked casually;

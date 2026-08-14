@@ -90,7 +90,10 @@ final class CommandLineOptionsTests: XCTestCase {
 
     func testMethodIsCaseInsensitive() throws {
         XCTAssertEqual(try parseSleep(["sleep", "--method", "IOKit"]).method, .powerManagement)
+        XCTAssertEqual(try parseSleep(["sleep", "--method=IoKiT"]).method, .powerManagement)
+        #if !SLEEPPY_STORE
         XCTAssertEqual(try parseSleep(["sleep", "--method=pmset"]).method, .pmset)
+        #endif
     }
 
     func testUnknownMethodIsRejected() {

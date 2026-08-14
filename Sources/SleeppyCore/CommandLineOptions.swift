@@ -278,6 +278,14 @@ public enum CommandLineParser {
         min(max(value, range.lowerBound), range.upperBound)
     }
 
+    /// Built from `SleepMethod.allCases` rather than written out, so a build
+    /// with the lower rungs compiled out does not advertise routes it cannot
+    /// take. `--method pmset` in a store build is an error, and the usage text
+    /// should say so by omission.
+    private static let methodList = SleepMethod.allCases
+        .map(\.rawValue)
+        .joined(separator: " | ")
+
     public static let usage = """
     Sleeppy — put this Mac to sleep without waking it straight back up.
 
@@ -298,7 +306,7 @@ public enum CommandLineParser {
       --quiet <seconds>      How long the mouse must hold still. Every movement
                              buys back the whole window.
                              Range 0.5–30.
-      --method <name>        auto | iokit | pmset | applescript.
+      --method <name>        \(methodList).
       --timeout <seconds>    Give up if the mouse never holds still.
                              Default: wait indefinitely, as a click does.
       -y, --yes              Sleep even though somebody is logged in remotely.

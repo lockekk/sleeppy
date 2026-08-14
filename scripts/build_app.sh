@@ -31,21 +31,39 @@ ARCHS="${ARCHS:-arm64 x86_64}"
 BUILD_DIR="$REPO_ROOT/build"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 
-echo "==> Building ${APP_NAME} ${VERSION} (${ARCHS})"
+# STORE=1 compiles the App Store shape: one sleep route. AppleScriptSleeper and
+# PMSetSleeper are left out of the binary entirely, along with the strings and
+# symbols that go with them — `strings` finding a compiled Apple event in a
+# bundle whose Info.plist declares no reason to send one is what automated
+# review looks for, and both rungs are unreachable under the sandbox anyway.
+# build_mas.sh sets this; a direct build keeps all three rungs so the fallbacks
+# remain available outside the store. docs/SHIPPING.md §3.4 and §3.5.
+# Seeded with a harmless flag rather than left empty: this script runs under
+# `set -u`, where bash 3.2 — which is what macOS ships — treats "${empty[@]}"
+# as an unbound variable and exits.
+build_flags=(-c release)
+SHAPE=""
+if [ -n "${STORE:-}" ]; then
+    build_flags+=(-Xswiftc -DSLEEPPY_STORE)
+    SHAPE=" [store: one sleep route]"
+fi
+
+echo "==> Building ${APP_NAME} ${VERSION} (${ARCHS})${SHAPE}"
 
 arch_flags=()
 for arch in $ARCHS; do
     arch_flags+=(--arch "$arch")
 done
 
-swift build -c release "${arch_flags[@]}"
+swift build "${build_flags[@]}" "${arch_flags[@]}"
 
 # A multi-arch build lands in .build/apple/Products/Release; a single-arch one
-# lands in the triple-specific directory `--show-bin-path` reports.
+# lands in the triple-specific directory `--show-bin-path` reports. The flags
+# are repeated so the query describes the same build that was just made.
 if [ "$(echo "$ARCHS" | wc -w)" -gt 1 ]; then
     BIN_DIR="$REPO_ROOT/.build/apple/Products/Release"
 else
-    BIN_DIR="$(swift build -c release "${arch_flags[@]}" --show-bin-path)"
+    BIN_DIR="$(swift build "${build_flags[@]}" "${arch_flags[@]}" --show-bin-path)"
 fi
 EXECUTABLE="$BIN_DIR/$APP_NAME"
 

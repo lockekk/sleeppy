@@ -20,6 +20,14 @@ import Foundation
 ///   which is on for anything notarized.
 /// - `com.apple.security.temporary-exception.apple-events` naming
 ///   `com.apple.systemevents` when sandboxed.
+///
+/// Compiled out of a store build (`-DSLEEPPY_STORE`). A sandboxed build cannot
+/// reach this route at all — the temporary exception was removed — so shipping
+/// it to the App Store means a binary that carries a compiled Apple event and
+/// the `NSAppleScript` symbols while its Info.plist declares no reason to send
+/// one. That combination is what automated review looks for, and there is
+/// nothing to lose by leaving it out. `docs/SHIPPING.md` §3.4.
+#if !SLEEPPY_STORE
 public struct AppleScriptSleeper: SystemSleeping {
     private static let source = "tell application \"System Events\" to sleep"
 
@@ -51,6 +59,7 @@ public struct AppleScriptSleeper: SystemSleeping {
         }
     }
 }
+#endif
 
 /// Tries one sleeper and then another.
 ///
@@ -92,23 +101,39 @@ public struct FallbackSleeper: SystemSleeping {
 ///     defaults write com.lockekk.sleeppy sleepMethod pmset
 ///
 /// Read once at launch, so changing it needs a relaunch.
+/// In a store build (`-DSLEEPPY_STORE`) the last two cases do not exist and
+/// `auto` has nothing to fall back to, which is the intended shape: one sleep
+/// route, easier to explain at review and provably identical in behaviour,
+/// since the rungs below it were unreachable under the sandbox anyway.
+/// `SleepRoute` keeps all three cases in both builds — it is decoded from
+/// stored history, and a record written by a direct build must still read.
 public enum SleepMethod: String, CaseIterable {
-    /// IOKit, then `pmset`, then Apple events. What ships.
+    /// IOKit, then `pmset`, then Apple events — or IOKit alone in a store
+    /// build. What ships.
     case auto
     /// `IOPMSleepSystem` only. Works sandboxed and unsandboxed alike, and is
     /// what `auto` reaches first, so forcing it only proves the fallbacks are
     /// never doing the work.
     case powerManagement = "iokit"
+    #if !SLEEPPY_STORE
     /// `pmset` only — the subprocess route, on its own.
     case pmset
     /// Apple events only, consent prompt and all, even where IOKit works.
     case appleScript = "applescript"
+    #endif
 
     public static let `default` = SleepMethod.auto
 
     public func makeSleeper() -> SystemSleeping {
         switch self {
         case .auto:
+            #if SLEEPPY_STORE
+            // Nothing to fall back to, and nothing lost: both lower rungs were
+            // unreachable under the sandbox. `auto` and `iokit` are the same
+            // build here, deliberately — the preference stays so a store build
+            // reads a `defaults write` from a direct one without complaint.
+            return PowerManagementSleeper()
+            #else
             // Ordered by what each costs when it works: nothing, a subprocess,
             // a consent prompt the user can revoke. A normal launch stops at
             // the first and the other two are never constructed into use.
@@ -117,12 +142,15 @@ public enum SleepMethod: String, CaseIterable {
                 fallback: FallbackSleeper(primary: PMSetSleeper(),
                                           fallback: AppleScriptSleeper())
             )
+            #endif
         case .powerManagement:
             return PowerManagementSleeper()
+        #if !SLEEPPY_STORE
         case .pmset:
             return PMSetSleeper()
         case .appleScript:
             return AppleScriptSleeper()
+        #endif
         }
     }
 }

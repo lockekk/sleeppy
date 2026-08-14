@@ -93,8 +93,10 @@ final class PreferencesTests: XCTestCase {
     func testSleepMethodDefaultsToAutoAndRoundTrips() {
         XCTAssertEqual(preferences.sleepMethod, .auto)
 
-        preferences.sleepMethod = .appleScript
-        XCTAssertEqual(Preferences(defaults: defaults).sleepMethod, .appleScript)
+        // A method every shape of the build has, so the round trip is about
+        // storage rather than about which routes were compiled in.
+        preferences.sleepMethod = .powerManagement
+        XCTAssertEqual(Preferences(defaults: defaults).sleepMethod, .powerManagement)
     }
 
     /// It is set by hand with `defaults write`, so it will be misspelled. An
@@ -108,8 +110,25 @@ final class PreferencesTests: XCTestCase {
     }
 
     func testSleepMethodIgnoresCase() {
+        defaults.set("IOKit", forKey: Preferences.Key.sleepMethod)
+        XCTAssertEqual(preferences.sleepMethod, .powerManagement)
+
+        #if !SLEEPPY_STORE
         defaults.set("AppleScript", forKey: Preferences.Key.sleepMethod)
         XCTAssertEqual(preferences.sleepMethod, .appleScript)
+        #endif
+    }
+
+    /// A store build reading defaults a direct build wrote. `applescript` is
+    /// not a method it has, and the answer is the default rather than a crash
+    /// or a route that cannot sleep anything.
+    func testAMethodThisBuildDoesNotHaveFallsBackToAuto() {
+        defaults.set("applescript", forKey: Preferences.Key.sleepMethod)
+        #if SLEEPPY_STORE
+        XCTAssertEqual(preferences.sleepMethod, .auto)
+        #else
+        XCTAssertEqual(preferences.sleepMethod, .appleScript)
+        #endif
     }
 
     /// `defaults write` can put anything in there, and a zero-second quiet

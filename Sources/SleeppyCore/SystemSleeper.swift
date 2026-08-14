@@ -22,17 +22,26 @@ public protocol SystemSleeping {
 }
 
 public enum SleepError: LocalizedError {
+    // The first two belong to routes a store build does not carry, and their
+    // wording names what those routes talk to — `pmset`, System Events. Left in,
+    // they would put the same strings in the binary that compiling the routes
+    // out was meant to remove, which is the whole point of §3.4.
+    #if !SLEEPPY_STORE
     case commandFailed(status: Int32, message: String)
     case appleEventFailed(code: Int, message: String)
+    #endif
     case powerManagementFailed(code: IOReturn)
 
+    #if !SLEEPPY_STORE
     /// The user said no to the consent prompt, or turned Sleeppy off in Privacy
     /// & Security afterwards. Worth its own wording: the generic AppleScript
     /// message names neither the setting nor the way back.
     private static let notPermitted = -1743
+    #endif
 
     public var errorDescription: String? {
         switch self {
+        #if !SLEEPPY_STORE
         case let .commandFailed(status, message):
             let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
             return detail.isEmpty
@@ -48,6 +57,7 @@ public enum SleepError: LocalizedError {
             return detail.isEmpty
                 ? "System Events refused the sleep request (error \(code))."
                 : "System Events refused the sleep request: \(detail)"
+        #endif
 
         case let .powerManagementFailed(code):
             // The one failure with a cause worth naming: the kernel requires
@@ -109,6 +119,14 @@ public struct PowerManagementSleeper: SystemSleeping {
 /// a second opinion: if the direct call ever fails for a reason particular to
 /// how this process is talking to the power manager, the same request from a
 /// separate process is a genuinely different attempt.
+///
+/// Compiled out of a store build (`-DSLEEPPY_STORE`), where the second opinion
+/// is worth nothing: `pmset` is a child of this process, inherits the same
+/// sandbox and the same console-user status, and makes the identical two IOKit
+/// calls. If the direct call fails, this fails for the same reason — and a
+/// sandboxed GUI app spawning a system binary is a thing App Review can take an
+/// interest in for its own sake. `docs/SHIPPING.md` §3.5.
+#if !SLEEPPY_STORE
 public struct PMSetSleeper: SystemSleeping {
     private static let pmsetPath = "/usr/bin/pmset"
 
@@ -146,3 +164,4 @@ public struct PMSetSleeper: SystemSleeping {
         }
     }
 }
+#endif

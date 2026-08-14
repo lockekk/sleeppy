@@ -150,7 +150,7 @@ final class SleepDriverTests: XCTestCase {
     }
 
     func testReportsSleepFailureAndStillReturnsToIdle() {
-        sleeper.result = .failure(SleepError.commandFailed(status: 1, message: "nope"))
+        sleeper.result = .failure(SleepError.powerManagementFailed(code: kIOReturnError))
         let driver = makeDriver()
         var failures: [Error] = []
         driver.onSleepFailure = { failures.append($0) }
@@ -437,7 +437,7 @@ final class SleepDriverTests: XCTestCase {
 
     func testFailedSleepIsNotRecorded() {
         let history = makeHistory()
-        sleeper.result = .failure(SleepError.commandFailed(status: 1, message: "nope"))
+        sleeper.result = .failure(SleepError.powerManagementFailed(code: kIOReturnError))
         let driver = makeDriver(history: history)
 
         mouse.secondsSinceMoved = 60
