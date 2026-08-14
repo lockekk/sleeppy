@@ -1,8 +1,8 @@
 # Shipping Sleeppy to the Mac App Store
 
 A pre-submission soak of the whole repository, written on **2026-08-12** against
-commit `ff4b679`, for the stated target: **a paid app, one dollar, every
-storefront**.
+commit `ff4b679` and brought forward on **2026-08-14** to `0870038`, for the
+stated target: **a paid app, one dollar, every storefront**.
 
 `docs/APP_STORE.md` answered one question — *can a sandboxed build sleep the
 Mac?* — and answered it well. This document is the rest of the questions. It is
@@ -42,9 +42,15 @@ around. Settle it first.
 Recorded so nobody repeats it. Everything here is read-only — nothing was slept,
 no GUI was driven, no event was synthesized.
 
+Every package row below describes the artifact built at `ff4b679` on
+2026-08-12, which is what still sits in `outputs/`. Two commits have landed
+since, so that package is **not** a build of HEAD; §6.2's rebuild-and-re-verify
+step is what closes the gap, and none of these rows should be read as current
+until it has been run.
+
 | Check | Result |
 |---|---|
-| `swift test` | **165 tests, 0 failures**, 0.06s |
+| `swift test` | **186 tests, 0 failures**, 0.05s — re-run at `0870038` |
 | `outputs/Sleeppy_1.0.0_macos_universal.pkg` — architectures | **x86_64 + arm64** universal |
 | — signature | `Authority=Apple Distribution`, timestamped, flags `0x0` |
 | — entitlements | `app-sandbox`, `application-identifier`, `team-identifier`, and nothing else |
@@ -56,7 +62,7 @@ no GUI was driven, no event was synthesized.
 | `Sleeppy probe --json` | reads cleanly on this machine |
 | `Sleeppy status` | reads cleanly; an instance is running |
 | Repo hygiene | no TODO/FIXME anywhere, no tracked secrets, `.gitignore` covers profiles and certs |
-| Working tree | clean at `ff4b679` |
+| Working tree | clean at `0870038` |
 
 Two things the artifact check turned up that the scripts do not mention, both in
 §3 and §5 below: the store binary still contains the AppleScript route, and
@@ -155,8 +161,15 @@ rather than lowering it.
    real and none of them exist in macOS: pause and resume carrying the remaining
    time, the settling wait that solves the wakes-straight-back-up problem, the
    accidental-wake watch, the remote-session protection, the sleep history with
-   per-sleep settling and restart counts. Write those first. Never open with
-   "puts your Mac to sleep".
+   per-sleep settling and restart counts. `0870038` added four more, all of them
+   the kind of detail that reads as a considered app rather than a menu item:
+   the wake watch counts its whole cooldown down in the menu bar as a dimmed
+   `m:ss`, visibly distinct from the red countdown of a sleep somebody asked
+   for; the settling wait draws a single braille cell filling upward, which
+   pulses while input keeps arriving so a hand resting on the mouse can see the
+   app is working rather than stuck; double-click to sleep, opt-in, for anyone a
+   stray click has cost a sleep; and ⌘S / ⌘P / ⌘C live while the menu is open.
+   Write those first. Never open with "puts your Mac to sleep".
 2. **Make the screenshots carry it.** Show the open menu with real history rows
    and the Preferences window — not a bare menu bar with a moon in it.
 3. **Have the depth argument ready as an appeal.** If it is rejected on 4.2, the
@@ -169,6 +182,11 @@ rather than lowering it.
 and *nothing happens* — no window, no Dock icon, no first-run anything. A moon
 appears in a menu bar that on a review machine is already crowded. This is one
 of the most common macOS rejections there is, and it is entirely self-inflicted.
+
+`0870038` widened the status item to 40pt and made the tooltip correct from the
+first render, which helps a reviewer who has already found the moon and does
+nothing for one who has not. The finding stands unchanged: first launch is still
+a bare icon and no words.
 
 **Solutions:**
 
@@ -243,39 +261,78 @@ behaviour.
 These do not block approval. They are the ones that produce one-star reviews
 from strangers, which for a paid app is worse.
 
-### 4.1 The wake watch ignores every other app's power assertion *(the big one)*
+### 4.1 The wake watch ignores every other app's power assertion *(fixed 2026-08-14)*
+
+**Fixed.** `SleepAssertionReading` is a reader in `SleeppyCore` like every
+other, `WakeWatcher` stands down for anything holding `PreventUserIdleSystemSleep`
+or `PreventSystemSleep`, and `probe` reports what it sees under `machine busy:`.
+The rest of this section is kept as written, because the reasoning is what the
+tests now pin down — and because of one thing the fix turned up that anyone
+touching it needs to know, recorded at the end.
 
 `WakeWatcher` stands down for hardware input and for remote logins. It does not
 look at power assertions at all — I grepped; the only assertion code in the tree
 is `RemoteSessionMonitor` looking for `ttyassertion`.
 
-**What that means in practice:** the Mac wakes at 3am for a Time Machine backup
-that the wake-reason classifier does not recognise (it errs toward `.unknown`,
-which `mayBeAccidental` treats as watchable), nobody touches it for 60 seconds,
-and Sleeppy sleeps the machine on top of a running backup. Same for a long
-download, a video export, a `brew upgrade`, a Handoff transfer. Every one of
-those holds `PreventUserIdleSystemSleep` or `PreventSystemSleep` — the system
-knows, and Sleeppy does not ask.
+**What that means in practice:** somebody nudges the keyboard, macOS starts the
+work it always starts on a wake — a Time Machine backup, an iCloud catch-up, a
+resumed download — nobody touches the machine for 60 seconds, and Sleeppy sleeps
+it on top of a running backup. Same for a long export or a `brew upgrade` left
+running. Every one of those holds `PreventUserIdleSystemSleep` or
+`PreventSystemSleep` — the system knows, and Sleeppy does not ask.
+
+This is stated more narrowly than when it was written, because the watch itself
+narrowed: only `.hid` is watched now, so the "the Mac wakes at 3am for something
+the classifier can't read" version of this no longer happens. What remains is a
+genuine keyboard wake, which is the case the feature exists for, and it is
+enough — the backup starts *because* of the wake being watched.
 
 This is only a problem on the automatic path. A user who clicks the icon means
 it, and should keep overriding everything.
 
+**It became a good deal more reachable on 2026-08-13.** When this section was
+written, `classify()` read any wake type containing "user" as intent, and this
+Mac types a keyboard wake as `UserActivity Assertion` — so the commonest
+accidental wake there is was being filed as deliberate and no watch ever
+started. `1164dd5` fixed that, correctly. The consequence for this section is
+that the scenario above went from something the classifier was quietly
+suppressing to something the feature now does on purpose. The fix did not create
+the gap, it exposed it. Treat the priority here as raised rather than merely
+restated.
+
+Restricting the watch to `.hid` (2026-08-14) does not close it and was never
+meant to. It removes the wakes this could not read; the keyboard wake it was
+always aimed at is exactly the one that collides with an assertion.
+
 **Solutions:**
 
 1. **Check assertions in `WakeWatcher` before requesting sleep** — the machinery
-   is already there. `IOPMCopyAssertionsStatus` returns the aggregate counts;
-   a non-zero `PreventUserIdleSystemSleep` or `PreventSystemSleep` means stand
-   down, exactly like a remote session does. It is verified sandbox-safe already
+   is already there. It is verified sandbox-safe already
    (`IOPMCopyAssertionsByProcess` works in the store build, per APP_STORE.md), it
    goes behind a protocol in `SleeppyCore` like every other reader, and it tests
-   on a fake. *Recommended — this is the highest-value code change in this
-   document.*
+   on a fake. *Done, as `SleepAssertionMonitor.swift`.*
 2. Ship the feature off by default and warn in its Preferences label. It already
    defaults to off, which is why this is a risk rather than a blocker.
 3. Document the gap in the App Store description. Weakest option; people do not
    read descriptions before leaving reviews.
 
-### 4.2 Screen-sharing sessions still get slept on *(known, now facing strangers)*
+**What the fix turned up, and why it is not the aggregate count.** This section
+originally proposed `IOPMCopyAssertionsStatus` and its system-wide totals. That
+would have been wrong, and quietly so: `PreventUserIdleSystemSleep` reads **1 on
+an idle Mac with its screen on**, held by `powerd` itself and named *"Powerd -
+Prevent sleep while display is on"*. The display is on after every wake, so the
+aggregate form would have stood down every time and the feature would never have
+fired again — with nothing to say why. The shipped version enumerates by
+process, drops assertions owned by `powerd`, and treats what is left as work.
+
+That exclusion is one undocumented owner name doing load-bearing work, in a file
+whose comments explain it. Also seen on this Mac during development: `sharingd`
+holding `PreventUserIdleSystemSleep` named `Handoff`, transiently. It is real
+work, so standing down for it is correct, but a Mac where Handoff sat on
+permanently would see this feature rarely fire. `probe` prints the live list —
+`machine busy:` — which is how that gets diagnosed instead of guessed at.
+
+### 4.2 Screen-sharing sessions still get slept on *(mostly closed 2026-08-14)*
 
 `CLAUDE.md` lists it under Known gaps: screen sharing is invisible to both the
 remote-login check and the input monitor, because `.hidSystemState` deliberately
@@ -283,16 +340,46 @@ ignores software-warped cursors. On your own Mac that is a footnote. Sold to
 strangers, someone screen-sharing into their home Mac loses the session and
 blames the app.
 
+Two changes on 2026-08-14 took most of this away, neither of them aimed at it:
+
+- **Only `.hid` wakes are watched.** Connecting to a sleeping Mac wakes it over
+  the network, which is not watched at all now — so the commonest version of
+  this, where the connection itself is what wakes the machine, cannot happen.
+- **The assertion check.** Screen sharing holds a sleep assertion, so the
+  automatic path stands down for a live session exactly as it does for a backup.
+  This is solution 1 below, arrived at sideways.
+
+**What is left,** and it needs saying plainly: a **clicked** sleep still cuts a
+screen-sharing session off, with no alert, because nothing here can name who is
+on the other end. That is the same behaviour as sleeping from the Apple menu,
+and unlike the SSH case there is no warning dialog. Worth one line in the App
+Store description under a "not for" heading (solution 2), which costs nothing
+and is honest.
+
 **Solutions:**
 
 1. Treat a live screen-sharing session as a remote session — the screen sharing
    subsystem holds its own assertion, so the fix rides along with §4.1's
-   assertion reader.
+   assertion reader. *Done, by way of §4.1.*
 2. State it in the App Store description under a "not for" line. Honest, cheap,
-   and lowers the refund rate.
+   and lowers the refund rate. **Still worth doing, for the clicked path.**
 3. Leave it. Defensible only because the automatic path is off by default.
 
-### 4.3 Launch at login is verified nowhere *(cheap to close, embarrassing if it breaks)*
+### 4.3 Launch at login is verified nowhere *(code fixed 2026-08-14; the reboot is still yours)*
+
+**Half closed.** The decision moved into `LoginItemPolicy` in `SleeppyCore` and
+is tested across all four `SMAppService` states; the misleading error text is
+gone; and `docs/VERIFYING.md` §3g is the by-hand walkthrough, reboot included.
+What has still never happened is somebody running it.
+
+The fix turned up a third thing this section did not know about, worse than
+either of the two it did: **`register()` does not throw when the login item
+needs approval.** It returns cleanly, the status stays `requiresApproval`, and
+the old `isEnabled` — which asked only whether the status was `enabled` — read
+that as off and put the checkbox back. So a user could tick the box, watch it
+untick itself, and be told nothing at all. That is now the ticked state plus a
+sheet with a button into System Settings.
+
 
 `LoginItem` uses `SMAppService.mainApp`. There is no test for it — it lives in
 the AppKit target — and `docs/VERIFYING.md` has **no section covering it at
@@ -423,16 +510,21 @@ invalidate work done later.
 
 ### 6.1 Code — in priority order
 
-- [ ] Power-assertion check in `WakeWatcher`, behind a protocol in `SleeppyCore`,
-      with fakes in the tests. **§4.1 — highest value.**
+- [x] Power-assertion check in `WakeWatcher`, behind a protocol in `SleeppyCore`,
+      with fakes in the tests. **§4.1 — highest value.** *Done 2026-08-14, by
+      process rather than by aggregate count — see §4.1 for why that matters.*
+- [x] Watch only `.hid` wakes; a wake the classifier cannot read leaves the Mac
+      alone. *Done 2026-08-14. The cost is in `WakeReason.mayBeAccidental`.*
 - [ ] First-run window pointing at the menu bar. **§3.2.**
 - [ ] `SLEEPPY_STORE` compilation condition dropping `AppleScriptSleeper` and
       `PMSetSleeper` from the store build. **§3.4, §3.5.**
 - [ ] Move URL clamping into `SleeppyCore`, test it, give it a countdown floor —
       or delete the scheme from the store build. **§5.1, §5.2.**
-- [ ] Soften the login-item failure message. **§4.3.**
-- [ ] Screen-sharing detection, if it rides along with the assertion reader.
-      **§4.2.**
+- [x] Soften the login-item failure message. **§4.3.** *Done 2026-08-14 — it
+      quotes macOS and asserts nothing. The approval state is handled too.*
+- [x] Screen-sharing detection, if it rides along with the assertion reader.
+      **§4.2.** *Done for the automatic path; a clicked sleep still cuts a
+      session off silently.*
 - [ ] `swift test` green afterwards, with new tests for each of the above.
 
 ### 6.2 Bundle
@@ -447,9 +539,15 @@ invalidate work done later.
 
 - [ ] `docs/VERIFYING.md` §§1–3 on a **sandboxed** build
       (`SANDBOX=1 ./run_task.sh 1`), not just a direct one.
-- [ ] Update §3f's expectation: no hostname in a sandboxed build. §4.4.
+- [ ] Within that, §1's two newest subsections — **Menu shortcuts** and
+      **Double-click to sleep** — have never been walked by hand on any build.
+      They arrived with `0870038` and they are the parts a reviewer is most
+      likely to touch, since they are what the menu now offers.
+- [ ] Update §3f's expectation: no hostname in a sandboxed build. §4.4. (§4b
+      already carries the caveat; §3f's table is the line that still promises an
+      address.)
 - [ ] **New section**: launch at login, from `/Applications`, across a reboot.
-      §4.3.
+      §4.3. *Written as VERIFYING §3g; never run.*
 - [ ] First launch as a stranger sees it: install from the `.pkg` into
       `/Applications`, launch, and time how long it takes to find the moon.
 - [ ] Leave the live sleep click to a human, as `CLAUDE.md` requires. Never

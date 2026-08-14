@@ -202,17 +202,49 @@ Wake Reason: "smc.sysState.Wake(0x70070000) enet SMC.OutboxNotEmpty
 ```
 
 A Wake on LAN magic packet, with no wake type at all to go with it. Until `enet`
-was added to the network reasons this classified as `.unknown` and was therefore
-*watched* — so a Mac woken remotely in order to be worked on was a candidate for
-being put straight back to sleep a minute later. That is now a test
-(`testEthernetMagicPacketWakeIsNetworkNotUnknown`), but the live behaviour is
-still worth confirming: wake this Mac with a magic packet, leave it alone, and
+was added to the network reasons this classified as `.unknown`, which at the
+time was watched — so a Mac woken remotely in order to be worked on was a
+candidate for being put straight back to sleep a minute later. That is now a
+test (`testEthernetMagicPacketWakeIsNetworkNotUnknown`), but the live behaviour
+is still worth confirming: wake this Mac with a magic packet, leave it alone, and
 **expect no countdown, ever**.
 
-Anything it can't classify is treated as possibly accidental and gets watched,
-so an unfamiliar string means "watches too much", never "silently does nothing".
+Only `.hid` is watched, so an unfamiliar string now means the opposite of what
+it used to: the feature **silently does nothing**, rather than watching too
+much. That is the deliberate trade — a machine is never slept on the strength of
+a wake nobody could read — and it is why this step matters. If §3a produced no
+countdown on your hardware, run `probe --json` and look at `wakeReason`. Anything
+but `hid` there is the explanation, and the string in §3d is what needs adding.
 
-### 3e. A sleep from elsewhere ends the watch
+### 3e. A busy Mac is not slept on
+
+The watch stands down for work in progress, not just for people. Nothing about
+this needs a sleep to check — `probe` prints what the watcher would see:
+
+```bash
+build/Sleeppy.app/Contents/MacOS/Sleeppy probe | grep "machine busy"
+```
+
+Read it three times: idle, then during a Time Machine backup (or any large
+download, or an export), then with a screen-sharing session open from another
+machine.
+
+**Expect:** `no` when idle, `yes — backupd: …` during the backup, `yes` with a
+screen-sharing session live. Then, with something running, wake the Mac with a
+key and leave it alone past the cooldown — **expect no countdown at all**.
+
+Two things to look at rather than past:
+
+- **`(N ignored as bookkeeping)` is normal and is not a bug.** `powerd` holds
+  `PreventUserIdleSystemSleep` named "Powerd - Prevent sleep while display is
+  on" whenever the screen is lit. It is excluded by owner, because counting it
+  would stand the watch down on every wake there has ever been.
+- **If `machine busy:` reads `yes` on a Mac doing nothing**, that is the thing
+  to report. The line names the owner, which is the whole diagnosis — `sharingd`
+  holding `Handoff` has been seen here, transiently. Something holding one of
+  these permanently would make the feature look broken.
+
+### 3e2. A sleep from elsewhere ends the watch
 
 Wake the Mac with a key, then within the cooldown put it to sleep yourself from
 the Apple menu. Wake it again with a key and leave it be.
@@ -253,8 +285,43 @@ monitor by design.
 Disconnect the SSH session and repeat: the countdown should now appear as
 normal, since nobody is out there any more.
 
-> Screen sharing allocates no terminal, so neither source sees it. A screen
-> sharing session will still be slept on — a known gap, not a bug to report.
+> Screen sharing allocates no terminal, so neither source sees it. The
+> automatic path stands down for one anyway, because screen sharing holds a
+> sleep assertion (§3e) — but a **clicked** sleep will still cut the session
+> off with no alert, since nothing here can name who is on the other end. A
+> known gap, not a bug to report.
+
+---
+
+## 3g. Launch at login survives a reboot
+
+The one setting that has to outlive the app, and the only one no test can
+reach — `SMAppService` needs a real signed bundle in a real location. Fifteen
+minutes, once, before submitting.
+
+Do it on a build installed the way a user gets one: from the `.pkg` into
+`/Applications`, not from `build/`.
+
+1. Open Preferences, tick **Launch at login**.
+2. **Expect** either nothing at all (it worked), or a sheet saying macOS needs
+   to approve it, with an **Open Login Items** button. Both are correct; which
+   one appears depends on whether this app has been approved before.
+3. If the sheet appeared, click the button and confirm it lands on System
+   Settings ▸ General ▸ Login Items with Sleeppy listed.
+4. Confirm Sleeppy is listed and switched on there.
+5. **Reboot.** Log in, wait, and confirm the moon reappears in the menu bar
+   without you launching anything.
+6. Untick the box. Confirm Sleeppy disappears from that System Settings list.
+
+**The failure to watch for** — and the one this section exists because of — is
+the box **unticking itself** with no message. That is registration succeeding
+while approval is still pending, and it is what the code now handles: the box
+stays ticked and the sheet explains. If you ever see it spring back silently,
+that is a real bug, not the system being awkward.
+
+Anything the app says here should quote macOS. If an alert asserts a *reason* —
+that the build is unsigned, that it is in the wrong folder — that wording has
+crept back in and is wrong for an App Store install.
 
 ---
 
@@ -495,7 +562,10 @@ but no CLI-driven sleep has been watched happen.
   power assertion, which cannot name a host. The alert's wording has not been
   seen in that state.
 - The wake-reason strings are matched to wordings I know rather than to your
-  hardware — step 3d closes that.
+  hardware — step 3d closes that. Since only `.hid` is watched, a wording this
+  does not recognise means the feature never fires at all, and says nothing
+  about it: `probe --json` reporting anything but `"wakeReason": "hid"` after a
+  keyboard wake is the whole diagnosis.
 - Remote-login detection is confirmed against a live SSH session; the alert it
   raises and the stand-down it triggers are not, since both need a second
   machine to log in from. Section 3f is that test.

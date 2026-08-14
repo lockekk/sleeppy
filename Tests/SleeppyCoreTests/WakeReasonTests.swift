@@ -75,14 +75,31 @@ final class WakeReasonTests: XCTestCase {
                        .deliberate)
     }
 
-    func testUnfamiliarWordingIsUnknownAndStillWatched() {
+    /// A wake nobody can name is not acted on. The feature is for one thing, a
+    /// knocked desk, and a string this cannot read is not evidence of one — the
+    /// Wi-Fi wakes below are what lands here in practice.
+    func testUnfamiliarWordingIsUnknownAndLeftAlone() {
         // A bare USB port name, a Mac that reports nothing at all, and a string
         // from some future macOS.
         for (type, reason) in [("", "XHC1"), ("", ""), ("Something New", "PMGR.Whatever")] {
             let classified = WakeReason.classify(wakeType: type, wakeReason: reason)
             XCTAssertEqual(classified, .unknown, "\(type)/\(reason)")
-            XCTAssertTrue(classified.mayBeAccidental, "\(type)/\(reason)")
+            XCTAssertFalse(classified.mayBeAccidental, "\(type)/\(reason)")
         }
+    }
+
+    /// Recorded verbatim from `pmset -g log` on this Mac, where it is the
+    /// commonest wake there is: a Wi-Fi packet, hundreds of them, all dark
+    /// wakes. Nothing in the string says "wifi" — it is `ARPT`, the Wi-Fi
+    /// chip's own name, that carries it, and the trailing slash is part of what
+    /// the log prints. Pinned here because the whole string is undocumented and
+    /// one word of it is doing all the work.
+    func testWiFiPacketWakeIsNetwork() {
+        let reason = "smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty "
+            + "E_RX_IP_PACKET ARPT/"
+        let classified = WakeReason.classify(wakeType: "", wakeReason: reason)
+        XCTAssertEqual(classified, .network)
+        XCTAssertFalse(classified.mayBeAccidental)
     }
 
     func testDeliberateAndSelfWakesAreNotWatched() {

@@ -191,7 +191,11 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         updateCooldownAvailability()
         doubleClickCheckbox.state = preferences.doubleClickToSleep ? .on : .off
         remoteSessionCheckbox.state = preferences.protectRemoteSessions ? .on : .off
-        launchAtLoginCheckbox.state = LoginItem.isEnabled ? .on : .off
+        // Awaiting approval shows as ticked: the user asked for it and macOS
+        // has it registered, so an unticked box would be the app disagreeing
+        // with System Settings about a thing System Settings is the record of.
+        launchAtLoginCheckbox.state =
+            LoginItemPolicy.onDisplay(LoginItem.state).isChecked ? .on : .off
     }
 
     /// The cooldown means nothing while the feature is off, and a live field
@@ -248,19 +252,40 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func launchAtLoginToggled(_ sender: NSButton) {
+        let wanted = sender.state == .on
+        var failure: String?
         do {
-            try LoginItem.setEnabled(sender.state == .on)
+            try LoginItem.setEnabled(wanted)
         } catch {
-            // Put the checkbox back where the system actually is, then say why.
-            sender.state = LoginItem.isEnabled ? .on : .off
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Couldn’t change the login item."
-            alert.informativeText = error.localizedDescription
-                + "\n\nThis usually means Sleeppy is running from an unsigned build "
-                + "or from somewhere other than the Applications folder."
-            alert.addButton(withTitle: "OK")
-            alert.beginSheetModal(for: window!)
+            // Whatever ServiceManagement said, verbatim. The app does not know
+            // why it refused and used to guess at a cause — "an unsigned build,
+            // or somewhere other than Applications" — which is simply false for
+            // anything installed from the App Store.
+            failure = error.localizedDescription
+        }
+
+        // Read the system again rather than trusting the call: registering an
+        // unapproved login item succeeds without throwing and leaves it off.
+        let presentation = LoginItemPolicy.afterToggle(
+            wanted: wanted, state: LoginItem.state, failure: failure)
+        sender.state = presentation.isChecked ? .on : .off
+        show(presentation)
+    }
+
+    private func show(_ presentation: LoginItemPolicy.Presentation) {
+        guard let title = presentation.alertTitle, let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = presentation.alertBody ?? ""
+        if presentation.offersSettings {
+            alert.addButton(withTitle: "Open Login Items")
+        }
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window) { response in
+            guard presentation.offersSettings, response == .alertFirstButtonReturn
+            else { return }
+            LoginItem.openSystemSettings()
         }
     }
 

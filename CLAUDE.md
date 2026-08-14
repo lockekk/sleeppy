@@ -103,7 +103,10 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
 ## Known gaps
 
 - Screen sharing is invisible to both the remote-login check and the input
-  monitor, so a screen-sharing session can still be slept on.
+  monitor. The automatic path no longer sleeps on one, because the screen
+  sharing subsystem holds a sleep assertion and `SleepAssertionReading` now
+  stands the watch down for those — but a **clicked** sleep still cuts the
+  session off without an alert, since nothing names who is out there.
 - `utmpx` reads as empty inside the sandbox, so a Mac App Store build detects
   remote logins through the power assertion alone and cannot name the host.
 - The wake-reason and remote-login strings macOS exposes are undocumented and

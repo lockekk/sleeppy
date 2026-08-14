@@ -8,6 +8,7 @@ final class WakeWatcherTests: XCTestCase {
     private var input: FakeInput!
     private var reader: FakeWakeReasonReader!
     private var remote: FakeRemoteSessions!
+    private var assertions: FakeSleepAssertions!
     private var config = WakeWatcher.Config(isEnabled: true, cooldown: 120)
     private var sleepRequests = 0
 
@@ -24,6 +25,8 @@ final class WakeWatcherTests: XCTestCase {
         // Nobody logged in from anywhere, which is the ordinary case every
         // other test in this file assumes.
         remote = FakeRemoteSessions()
+        // Likewise an idle machine: nothing holding sleep off.
+        assertions = FakeSleepAssertions()
     }
 
     private func makeWatcher() -> WakeWatcher {
@@ -32,6 +35,7 @@ final class WakeWatcherTests: XCTestCase {
             reasonReader: reader,
             input: input,
             remote: remote,
+            assertions: assertions,
             tickInterval: 1,
             now: { [unowned self] in self.clock }
         )
@@ -110,7 +114,7 @@ final class WakeWatcherTests: XCTestCase {
     // MARK: - Which wakes are watched
 
     func testDeliberateWakesAreLeftAlone() {
-        for reason in [WakeReason.deliberate, .scheduled, .network] {
+        for reason in [WakeReason.deliberate, .scheduled, .network, .unknown] {
             sleepRequests = 0
             clock = 100
             reader.reason = reason
@@ -123,18 +127,61 @@ final class WakeWatcherTests: XCTestCase {
         }
     }
 
-    func testHIDAndUnknownWakesAreWatched() {
-        for reason in [WakeReason.hid, .unknown] {
-            sleepRequests = 0
-            clock = 100
-            input.lastInputAt = clock
-            reader.reason = reason
-            let watcher = makeWatcher()
-            watcher.systemDidWake()
+    // MARK: - A busy machine is not an abandoned one
 
-            run(watcher, seconds: 121)
-            XCTAssertEqual(sleepRequests, 1, "\(reason)")
-        }
+    /// The failure this exists to stop: a wake nobody follows up on, with a
+    /// backup running. Every other check in the watcher reads this as an empty
+    /// desk, because it is one.
+    func testDoesNotSleepWhileSomethingIsHoldingSleepOff() {
+        assertions.startBackup()
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        XCTAssertFalse(watcher.isWatching, "no watch starts on a busy machine")
+        run(watcher, seconds: 600)
+        XCTAssertEqual(sleepRequests, 0)
+    }
+
+    /// The commonest case in practice: the machine is idle at the wake and
+    /// something starts up seconds later — a wake-triggered backup or sync.
+    func testStandsDownWhenWorkStartsDuringTheCooldown() {
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+        XCTAssertTrue(watcher.isWatching)
+
+        run(watcher, seconds: 30)
+        assertions.startBackup()
+        run(watcher, seconds: 200)
+
+        XCTAssertEqual(sleepRequests, 0)
+        XCTAssertFalse(watcher.isWatching)
+    }
+
+    /// `powerd` says "the display is on" as a sleep assertion, and after a wake
+    /// the display is always on. Counting it would mean the feature could never
+    /// fire once — the exact silent failure this is meant to avoid.
+    func testPowerdDisplayBookkeepingIsNotWork() {
+        assertions.displayIsOn()
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        XCTAssertTrue(watcher.isWatching)
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 1)
+    }
+
+    /// One reason is watched and only one. A knocked desk is what this feature
+    /// is for, and a wake the classifier could not read is not evidence of one.
+    func testOnlyHIDWakesAreWatched() {
+        sleepRequests = 0
+        clock = 100
+        input.lastInputAt = clock
+        reader.reason = .hid
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 1)
     }
 
     func testRecordsTheReasonEvenWhenItDoesNotWatch() {
@@ -322,6 +369,31 @@ private final class FakeInput: InputActivityMonitoring {
 private final class FakeWakeReasonReader: WakeReasonReading {
     var reason: WakeReason = .hid
     func wakeReason() -> WakeReason { reason }
+}
+
+/// The machine getting busy and going quiet again, without needing a backup to
+/// actually run.
+private final class FakeSleepAssertions: SleepAssertionReading {
+    var held: [SleepAssertion] = []
+
+    func sleepPreventingAssertions() -> [SleepAssertion] { held }
+
+    func startBackup() {
+        held = [SleepAssertion(type: "PreventUserIdleSystemSleep",
+                               name: "Time Machine backup in progress",
+                               owner: "backupd")]
+    }
+
+    /// What `powerd` holds for as long as the screen is lit, read verbatim off
+    /// a live Mac. Present on every wake, so if this counted the watch could
+    /// never run at all.
+    func displayIsOn() {
+        held = [SleepAssertion(type: "PreventUserIdleSystemSleep",
+                               name: "Powerd - Prevent sleep while display is on",
+                               owner: "powerd")]
+    }
+
+    func finish() { held = [] }
 }
 
 /// Somebody logging in and out from elsewhere, without needing a second machine

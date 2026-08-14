@@ -54,7 +54,8 @@ enum CommandLineRunner {
             protectRemoteSessions: preferences.protectRemoteSessions,
             method: preferences.sleepMethod,
             countdown: preferences.countdownSeconds,
-            quiet: preferences.quietSeconds
+            quiet: preferences.quietSeconds,
+            sleepAssertions: SystemSleepAssertionMonitor().sleepPreventingAssertions()
         )
         print(json ? report.json : report.text)
         // A probe reports; it does not judge. Exit 0 even when the verdict is

@@ -54,6 +54,7 @@ public final class WakeWatcher {
     private let reasonReader: WakeReasonReading
     private let input: InputActivityMonitoring
     private let remote: RemoteSessionDetecting
+    private let assertions: SleepAssertionReading
     private let tickInterval: TimeInterval
     private let now: () -> TimeInterval
 
@@ -75,6 +76,7 @@ public final class WakeWatcher {
         reasonReader: WakeReasonReading = IOKitWakeReasonReader(),
         input: InputActivityMonitoring = SystemInputActivityMonitor(),
         remote: RemoteSessionDetecting = SystemRemoteSessionMonitor(),
+        assertions: SleepAssertionReading = SystemSleepAssertionMonitor(),
         // A cooldown is measured in minutes, so a second of resolution is
         // plenty — and a machine everybody has left alone should not be woken
         // ten times a second to be asked about it.
@@ -87,6 +89,7 @@ public final class WakeWatcher {
         self.reasonReader = reasonReader
         self.input = input
         self.remote = remote
+        self.assertions = assertions
         self.tickInterval = tickInterval
         self.now = now
     }
@@ -120,6 +123,8 @@ public final class WakeWatcher {
         // watch for — start no watch at all rather than one that would only be
         // called off a second later.
         if config.protectsRemoteSessions, !remote.activeRemoteSessions().isEmpty { return }
+        // The machine is doing something, whoever is or is not at the desk.
+        if !workInProgress().isEmpty { return }
 
         let start = now()
         activeConfig = config
@@ -165,6 +170,16 @@ public final class WakeWatcher {
             return
         }
 
+        // Asked every tick for the same reason: a backup that starts during the
+        // cooldown is the machine getting busy after the wake, which on a Mac
+        // nobody is touching is the commonest way this collides with work at
+        // all — wake-triggered backups and syncs start seconds after the wake
+        // being watched.
+        if !workInProgress().isEmpty {
+            stopWatching()
+            return
+        }
+
         guard timestamp >= cooldownEnd else {
             publish()
             return
@@ -174,6 +189,19 @@ public final class WakeWatcher {
         // takes its time cannot be requested twice.
         stopWatching()
         onSleepRequested?()
+    }
+
+    /// What the machine says it is busy with, bookkeeping stripped out.
+    ///
+    /// Every other check in here asks whether a *person* is present. This is
+    /// the only one that asks whether the *computer* is working: a backup, an
+    /// export, a download or a screen-sharing session holds a sleep assertion
+    /// and touches no keyboard, so without this they all read as an abandoned
+    /// Mac. macOS honours these for its own idle sleep; the forced sleep this
+    /// asks for goes straight past them, exactly as it does past the
+    /// remote-login assertion, so the question is asked here or nowhere.
+    private func workInProgress() -> [SleepAssertion] {
+        assertions.sleepPreventingAssertions().filter { !$0.isSystemBookkeeping }
     }
 
     private func startTimer() {

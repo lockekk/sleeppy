@@ -8,7 +8,8 @@ final class CommandLineReportsTests: XCTestCase {
         remoteSessions: [RemoteSession] = [],
         protectRemoteSessions: Bool = true,
         wakeReason: WakeReason = .hid,
-        secondsSinceInput: TimeInterval = 42
+        secondsSinceInput: TimeInterval = 42,
+        sleepAssertions: [SleepAssertion] = []
     ) -> ProbeReport {
         ProbeReport(
             wakeReason: wakeReason,
@@ -17,9 +18,20 @@ final class CommandLineReportsTests: XCTestCase {
             protectRemoteSessions: protectRemoteSessions,
             method: .auto,
             countdown: 5,
-            quiet: 2
+            quiet: 2,
+            sleepAssertions: sleepAssertions
         )
     }
+
+    /// Both read verbatim off a live Mac.
+    private static let backup = SleepAssertion(
+        type: "PreventUserIdleSystemSleep",
+        name: "Time Machine backup in progress",
+        owner: "backupd")
+    private static let displayOn = SleepAssertion(
+        type: "PreventUserIdleSystemSleep",
+        name: "Powerd - Prevent sleep while display is on",
+        owner: "powerd")
 
     private func json(_ text: String) throws -> [String: Any] {
         let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
@@ -30,6 +42,37 @@ final class CommandLineReportsTests: XCTestCase {
 
     func testNobodyRemoteMeansItWouldSleep() {
         XCTAssertEqual(report().verdict, .wouldSleep)
+    }
+
+    // MARK: - What the machine is busy with
+
+    /// Bookkeeping alone is not work, and the count is still shown — reporting
+    /// a bare "no" on a Mac holding two assertions would be a lie of the kind
+    /// that costs an hour next time somebody reads this output.
+    func testDisplayBookkeepingAloneIsNotBusy() {
+        let text = report(sleepAssertions: [Self.displayOn]).text
+        XCTAssertTrue(text.contains("machine busy:     no (1 ignored as bookkeeping)"), text)
+    }
+
+    func testABackupNamesItselfAndSaysWhatItStops() {
+        let text = report(sleepAssertions: [Self.backup, Self.displayOn]).text
+        XCTAssertTrue(text.contains("backupd: Time Machine backup in progress"), text)
+        XCTAssertTrue(text.contains("no automatic sleep"), text)
+        XCTAssertTrue(text.contains("1 ignored as bookkeeping"), text)
+    }
+
+    /// A busy machine does not change what a *click* does. The verdict is about
+    /// the manual path, where the user has said what they want.
+    func testBusyDoesNotChangeTheClickVerdict() {
+        XCTAssertEqual(report(sleepAssertions: [Self.backup]).verdict, .wouldSleep)
+    }
+
+    func testJSONSeparatesWorkFromBookkeeping() throws {
+        let payload = try json(report(sleepAssertions: [Self.backup, Self.displayOn]).json)
+        XCTAssertEqual(payload["machineIsBusy"] as? Bool, true)
+        let held = try XCTUnwrap(payload["sleepAssertions"] as? [[String: Any]])
+        XCTAssertEqual(held.count, 2)
+        XCTAssertEqual(held.filter { $0["countsAsWork"] as? Bool == true }.count, 1)
     }
 
     func testARemoteSessionRefuses() {

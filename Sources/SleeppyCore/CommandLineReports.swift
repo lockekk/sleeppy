@@ -32,6 +32,10 @@ public struct ProbeReport: Equatable {
     public let method: SleepMethod
     public let countdown: TimeInterval
     public let quiet: TimeInterval
+    /// Everything holding system sleep off, `powerd`'s display bookkeeping
+    /// included — the report says which is which rather than hiding either.
+    /// Defaulted so that a report built for some other purpose need not care.
+    public let sleepAssertions: [SleepAssertion]
 
     public init(
         wakeReason: WakeReason,
@@ -40,7 +44,8 @@ public struct ProbeReport: Equatable {
         protectRemoteSessions: Bool,
         method: SleepMethod,
         countdown: TimeInterval,
-        quiet: TimeInterval
+        quiet: TimeInterval,
+        sleepAssertions: [SleepAssertion] = []
     ) {
         self.wakeReason = wakeReason
         self.secondsSinceInput = secondsSinceInput
@@ -49,6 +54,14 @@ public struct ProbeReport: Equatable {
         self.method = method
         self.countdown = countdown
         self.quiet = quiet
+        self.sleepAssertions = sleepAssertions
+    }
+
+    /// The ones `WakeWatcher` treats as work in progress: bookkeeping removed.
+    /// Non-empty means the automatic path will stand down; a click still
+    /// overrides everything, which is why this does not touch `verdict`.
+    public var blockingAssertions: [SleepAssertion] {
+        sleepAssertions.filter { !$0.isSystemBookkeeping }
     }
 
     /// A remote login only blocks a sleep while the preference is on — turning
@@ -65,6 +78,7 @@ public struct ProbeReport: Equatable {
                 + "(mayBeAccidental: \(wakeReason.mayBeAccidental))",
             "idle:             \(SecondsFormatter.string(secondsSinceInput)) since any input",
             "remote sessions:  \(Self.describe(remoteSessions))",
+            "machine busy:     \(Self.describe(sleepAssertions))",
             "sleep method:     \(method.rawValue)\(Self.chain(method))",
             "timing:           \(SecondsFormatter.string(countdown)) countdown, "
                 + "then \(SecondsFormatter.string(quiet)) of stillness",
@@ -98,6 +112,15 @@ public struct ProbeReport: Equatable {
             "countdownSeconds": countdown,
             "quietSeconds": quiet,
             "wouldSleepNow": verdict == .wouldSleep,
+            "sleepAssertions": sleepAssertions.map {
+                [
+                    "type": $0.type,
+                    "name": $0.name,
+                    "owner": $0.owner,
+                    "countsAsWork": !$0.isSystemBookkeeping,
+                ]
+            },
+            "machineIsBusy": !blockingAssertions.isEmpty,
             // Explicitly null rather than absent when unreadable: a consumer
             // should not have to tell "no reading" from "key I forgot".
             "secondsSinceInput": secondsSinceInput.isFinite
@@ -105,6 +128,21 @@ public struct ProbeReport: Equatable {
                 : NSNull(),
         ]
         return Self.encode(payload)
+    }
+
+    /// Written from the automatic path's point of view, since that is the only
+    /// thing these change. Bookkeeping is counted separately rather than
+    /// dropped: "no" reading as "nothing at all is held" would be a lie on any
+    /// Mac with its screen on.
+    private static func describe(_ assertions: [SleepAssertion]) -> String {
+        let blocking = assertions.filter { !$0.isSystemBookkeeping }
+        let ignored = assertions.count - blocking.count
+        let tail = ignored > 0 ? " (\(ignored) ignored as bookkeeping)" : ""
+        guard !blocking.isEmpty else { return "no\(tail)" }
+        let held = blocking
+            .map { "\($0.owner): \($0.name.isEmpty ? $0.type : $0.name)" }
+            .joined(separator: ", ")
+        return "yes — \(held)\(tail); no automatic sleep while this holds"
     }
 
     private static func describe(_ sessions: [RemoteSession]) -> String {

@@ -76,14 +76,19 @@ mouse could have caused:
 
 - **Touch anything at all** — a key, a click, a nudge of the mouse — and it
   stands down for good. Somebody is evidently here.
+- **If the Mac is working** — a backup, a download, an export, a screen-sharing
+  session — it stands down too. macOS already tracks this, and a machine with
+  nobody at the desk is not the same thing as an idle one.
 - **Touch nothing for the whole cooldown** (1 minute by default) and it runs
   the normal sleep sequence and puts the Mac back.
 
-Wakes it can attribute to the lid, the power button, the power adapter, a
-scheduled task or the network are left alone — those are either deliberate or
-none of its business. The wake reason comes from `IOPMrootDomain`, which is
-readable without any privileges; the wording is undocumented and varies between
-Macs, so anything unrecognised is treated as possibly accidental and watched.
+Every other wake is left alone. The lid, the power button and the power adapter
+are somebody deciding something; a scheduled task or the network is none of its
+business. So is a wake it cannot read at all: the reason comes from
+`IOPMrootDomain`, which is readable without any privileges, but the wording is
+undocumented and varies between Macs, and a wake nobody can name is not evidence
+of a knocked desk. Only a wake this can positively attribute to a keyboard or a
+mouse starts the cooldown.
 
 If something else puts the Mac to sleep first — the Apple menu, `pmset`, macOS
 idling out on its own — that's a fine outcome and the watch simply ends.

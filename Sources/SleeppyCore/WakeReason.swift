@@ -54,15 +54,16 @@ public enum WakeReason: Equatable {
 
         // `enet` and `magicpacket` are what an Apple Silicon Mac woken over
         // Ethernet reports, in a reason string that carries no wake type at all
-        // to go with it. Without them such a wake reads as `.unknown`, gets
-        // watched, and — since Wake on LAN is somebody arriving, not a knocked
-        // desk — the Mac is put back to sleep underneath the person who just
-        // woke it to use it.
+        // to go with it. Since only `.hid` is watched these no longer change
+        // whether the Mac gets slept — `.unknown` would leave it awake too —
+        // but naming them keeps `probe` truthful about what happened, which is
+        // the only thing anyone has to go on when the feature does not fire.
         let networkReasons = ["gige", "arpt", "enet", "magicpacket", "wakeonlan"]
         if networkReasons.contains(where: reason.contains) { return .network }
 
         // Everything else — a bare USB port name like "XHC1", a blank string, a
-        // word this was never taught — stays unknown on purpose.
+        // word this was never taught — stays unknown on purpose, and unknown
+        // now means the machine is left alone.
         return .unknown
     }
 
@@ -81,13 +82,25 @@ public enum WakeReason: Equatable {
 
     /// Whether an accidental wake is plausible enough to be worth watching for.
     ///
-    /// `.unknown` counts. On a Mac whose wording this doesn't recognise the
-    /// feature would otherwise silently never fire, and watching costs nothing
-    /// when the user really is there: the first thing they touch calls it off.
+    /// Only `.hid`. The feature exists for one thing — a knocked desk or a
+    /// brushed trackpad — and that is the only wake it acts on. Everything
+    /// else, including a wake this cannot read, is left awake.
+    ///
+    /// `.unknown` used to count here, on the reasoning that a Mac whose wording
+    /// this doesn't recognise would otherwise never see the feature fire. The
+    /// cost of that is a machine slept on the strength of a string nobody could
+    /// read: a wake nobody can name is as likely to be the network as a person,
+    /// and sleeping a Mac somebody just woke remotely is worse than a feature
+    /// that stays quiet. Quiet is the honest answer to "we could not tell".
+    ///
+    /// The price is real and is accepted: on a Mac that names a keyboard wake
+    /// in wording no list here matches, the feature never fires and nothing
+    /// says why. `Sleeppy probe --json` prints the classification, which is the
+    /// only way to find out.
     public var mayBeAccidental: Bool {
         switch self {
-        case .hid, .unknown: return true
-        case .deliberate, .scheduled, .network: return false
+        case .hid: return true
+        case .deliberate, .scheduled, .network, .unknown: return false
         }
     }
 }
