@@ -123,8 +123,12 @@ public final class WakeWatcher {
         // watch for — start no watch at all rather than one that would only be
         // called off a second later.
         if config.protectsRemoteSessions, !remote.activeRemoteSessions().isEmpty { return }
-        // The machine is doing something, whoever is or is not at the desk.
-        if !workInProgress().isEmpty { return }
+        // Deliberately *not* asking whether the machine is busy here. A wake is
+        // the noisiest moment there is for sleep assertions — drivers, the
+        // window server and power management all take one out and drop it again
+        // within a second or two — and refusing to start on that noise means
+        // never starting at all. Work that is real is still there at the first
+        // tick, which is where the question gets asked.
 
         let start = now()
         activeConfig = config
@@ -170,12 +174,11 @@ public final class WakeWatcher {
             return
         }
 
-        // Asked every tick for the same reason: a backup that starts during the
-        // cooldown is the machine getting busy after the wake, which on a Mac
-        // nobody is touching is the commonest way this collides with work at
-        // all — wake-triggered backups and syncs start seconds after the wake
-        // being watched.
-        if !workInProgress().isEmpty {
+        // The machine being busy, asked once the wake's own noise has cleared.
+        // A backup that starts during the cooldown is the commonest way this
+        // collides with work at all, since wake-triggered backups and syncs
+        // begin seconds after the wake being watched.
+        if timestamp - startedAt >= Self.wakeEventGrace, !workInProgress().isEmpty {
             stopWatching()
             return
         }

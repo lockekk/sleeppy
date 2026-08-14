@@ -137,9 +137,51 @@ final class WakeWatcherTests: XCTestCase {
         let watcher = makeWatcher()
         watcher.systemDidWake()
 
-        XCTAssertFalse(watcher.isWatching, "no watch starts on a busy machine")
+        // The watch starts — a wake is too noisy to judge on — and ends at the
+        // first tick past the grace, having found the backup still there.
         run(watcher, seconds: 600)
         XCTAssertEqual(sleepRequests, 0)
+        XCTAssertFalse(watcher.isWatching)
+    }
+
+    /// The regression that shipped and was caught on a real Mac the same day.
+    ///
+    /// `WindowServer` takes out `PreventSystemSleep` at the instant of a full
+    /// wake and drops it a second later. Asking about assertions *at the wake*
+    /// therefore found one every single time, started no watch at all, and the
+    /// feature never fired once. Recorded verbatim from `pmset -g log`:
+    ///
+    ///     20:21:29  Wake — DarkWake to FullWake … UserActivity Assertion
+    ///     20:21:29  WindowServer Created  PreventSystemSleep "…WindowServer.PUIDS"
+    ///     20:21:30  WindowServer Released PreventSystemSleep "…WindowServer.PUIDS"
+    func testAnAssertionHeldOnlyAtTheWakeDoesNotPreventTheWatch() {
+        assertions.held = [SleepAssertion(type: "PreventSystemSleep",
+                                          name: "com.apple.WindowServer.PUIDS",
+                                          owner: "WindowServer")]
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+        XCTAssertTrue(watcher.isWatching, "the wake's own noise is not work")
+
+        // Held for the first second, exactly as the log shows, then gone.
+        run(watcher, seconds: 1)
+        assertions.finish()
+        run(watcher, seconds: 120)
+
+        XCTAssertEqual(sleepRequests, 1)
+    }
+
+    /// The same assertion, held throughout. It is the display being on, filed
+    /// under a system-sleep type, and it must not count even mid-watch — it
+    /// comes back on every display tickle.
+    func testWindowServerDisplayAssertionIsNeverWork() {
+        assertions.held = [SleepAssertion(type: "PreventSystemSleep",
+                                          name: "com.apple.WindowServer.PUIDS",
+                                          owner: "WindowServer")]
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 1)
     }
 
     /// The commonest case in practice: the machine is idle at the wake and

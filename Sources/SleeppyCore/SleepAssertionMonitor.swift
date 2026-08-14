@@ -20,23 +20,28 @@ public struct SleepAssertion: Equatable {
         self.owner = owner
     }
 
-    /// Whether this is somebody's bookkeeping rather than work in progress.
+    /// Whether this is the window server or power management describing the
+    /// display, rather than a process doing work.
     ///
-    /// `powerd` holds `PreventUserIdleSystemSleep` named "Powerd - Prevent
-    /// sleep while display is on" for as long as the screen is lit. That is not
-    /// a process doing work — it is power management restating that the display
-    /// is on, which after a wake it always is. Counting it would mean standing
-    /// down every single time, so it is excluded by owner.
+    /// Two owners, both established by reading a live machine rather than by
+    /// reasoning about one:
     ///
-    /// Nothing else is excluded yet, on purpose. This exists to be *reported*
-    /// first: what else holds one of these on an ordinary desktop is a question
-    /// about real machines, and `probe` is how it gets answered before any
-    /// behaviour is hung off it.
+    /// - `powerd` holds `PreventUserIdleSystemSleep` named "Powerd - Prevent
+    ///   sleep while display is on" for as long as the screen is lit, which
+    ///   after a wake it always is.
+    /// - `WindowServer` holds `PreventSystemSleep` named
+    ///   `com.apple.WindowServer.PUIDS` for about a second at every full wake,
+    ///   and again on any display tickle afterwards. `PUIDS` is prevent-user-
+    ///   idle-*display*-sleep; the type it is filed under says system.
+    ///
+    /// Both are the display being on, restated. Counting either one means the
+    /// watch stands down at the moment of every wake — which is exactly what it
+    /// did, on this Mac, until this was found in `pmset -g log`.
     public var isSystemBookkeeping: Bool {
         Self.systemOwners.contains(owner.lowercased())
     }
 
-    static let systemOwners: Set<String> = ["powerd"]
+    static let systemOwners: Set<String> = ["powerd", "windowserver"]
 }
 
 public protocol SleepAssertionReading {
