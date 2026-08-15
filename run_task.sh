@@ -10,9 +10,9 @@
 #     outputs/Sleeppy_1.0.0_macos_universal.dmg
 #     outputs/Sleeppy_1.0.0_macos_universal.pkg
 #
-# Six tasks: build it and run it here, build the artifacts that leave this
-# machine, run the tests, and throw the scratch away. Everything else that used
-# to be a task was a one-liner wearing a number:
+# Seven tasks: build it and run it here, build the artifacts that leave this
+# machine, install one of them properly, run the tests, and throw the scratch
+# away. Everything else that used to be a task was a one-liner wearing a number:
 #
 #     swift scripts/make_icon.swift .                  regenerate the icon
 #     less docs/VERIFYING.md                           the verification checklist
@@ -279,6 +279,100 @@ show_entitlements() {
     echo "$dump" | grep -oE "com\.apple\.security\.[a-z.-]+" | sort -u | sed 's/^/    /'
 }
 
+# ----------------------------------------------------------------- install ---
+
+# What actually landed, read back off the bundle rather than assumed from the
+# filename the image happened to have.
+installed_version_of() {
+    local plist="$1/Contents/Info.plist" version build
+    version="$(plutil -extract CFBundleShortVersionString raw "$plist" 2>/dev/null)"
+    build="$(plutil -extract CFBundleVersion raw "$plist" 2>/dev/null)"
+    echo "${APP_NAME} ${version:-?} (build ${build:-?})"
+}
+
+# Put the DMG from task 6 into /Applications.
+#
+# Installing from the disk image rather than copying `build/Sleeppy.app` is the
+# whole point: that is the artifact, signature and layout and all, so what ends
+# up in /Applications is what a user would have got rather than something
+# assembled a different way. It is also the only route that survives a reboot —
+# task 1 launches out of `build/`, which the clean task wipes and a Login Item
+# then cannot find.
+install_from_dmg() {
+    local version dmg mountpoint staged installed="/Applications/${APP_NAME}.app"
+
+    version="${VERSION:-$(cat VERSION 2>/dev/null || echo 0.0.0)}"
+    dmg="$OUTPUT_DIR/${APP_NAME}_${version}_macos_universal_store.dmg"
+
+    if [ ! -f "$dmg" ]; then
+        echo "No store DMG for version $version at:"
+        echo "    $dmg"
+        echo ""
+        echo "Build one first:  ./run_task.sh 6"
+        return 1
+    fi
+
+    echo "--- INSTALLING ---"
+    echo "    from:  $dmg"
+    echo "    to:    $installed"
+
+    # A private mountpoint rather than /Volumes/Sleeppy: an image of this name
+    # may already be mounted, and macOS silently mounts the second one as
+    # "Sleeppy 1", which is how you install yesterday's build while reading
+    # today's filename off the screen.
+    mountpoint="$(mktemp -d "${TMPDIR:-/tmp}/sleeppy-install.XXXXXX")" || return 1
+    if ! hdiutil attach "$dmg" -mountpoint "$mountpoint" \
+            -nobrowse -readonly -quiet; then
+        echo "Could not mount $dmg" >&2
+        rmdir "$mountpoint" 2>/dev/null
+        return 1
+    fi
+
+    # From here on every exit unmounts. A left-behind mount is not destructive,
+    # but it is confusing later and it pins the file.
+    local status=0
+    staged="$mountpoint/${APP_NAME}.app"
+
+    if [ ! -d "$staged" ]; then
+        echo "No ${APP_NAME}.app inside that image." >&2
+        status=1
+    # `codesign --verify` and deliberately not `spctl --assess`: these DMGs are
+    # signed and *not* notarized, by design — task 6 says so — so Gatekeeper's
+    # assessment fails on principle and would reject a perfectly good build.
+    # What matters here is that the bundle is intact and unmodified.
+    elif ! codesign --verify --strict "$staged" 2>/dev/null; then
+        echo "The app in that image fails signature verification — not installing." >&2
+        status=1
+    fi
+
+    if [ "$status" = "0" ]; then
+        stop_running_app
+
+        # Replaced outright rather than copied over. A bundle is a directory,
+        # and copying onto one leaves any file the new build dropped still
+        # sitting there — which at best is dead weight and at worst breaks the
+        # signature, since the seal covers the whole bundle and a stray file is
+        # a modification.
+        if [ -d "$installed" ]; then
+            echo "Replacing the copy already in /Applications…"
+            rm -rf "$installed" || status=1
+        fi
+        # ditto, not cp: it carries extended attributes and symlinks across
+        # intact, and a code signature is stored in exactly those.
+        [ "$status" = "0" ] && { ditto "$staged" "$installed" || status=1; }
+    fi
+
+    hdiutil detach "$mountpoint" -quiet 2>/dev/null \
+        || hdiutil detach "$mountpoint" -force -quiet 2>/dev/null
+    rmdir "$mountpoint" 2>/dev/null
+
+    [ "$status" = "0" ] || return 1
+
+    echo "==> Installed $(installed_version_of "$installed")"
+    echo "Launching…"
+    open "$installed"
+}
+
 # ---------------------------------------------------------------- dispatch ---
 
 process_input() {
@@ -336,6 +430,15 @@ process_input() {
             echo "a signature a Mac will actually run."
             STORE=1 ALLOW_UNNOTARIZED=1 ./scripts/deploy_macos.sh || return 1
             finalize_artifact "build/${APP_NAME}.dmg" dmg universal _store || return 1
+            ;;
+
+        # The other half of task 6. Building the image and never installing it
+        # leaves the app you actually use behind whatever you last dragged in
+        # by hand, which is how a fix sits in outputs/ for a week while the
+        # menu bar runs the build that has the bug.
+        7|"install")
+            check_base || return 1
+            install_from_dmg || return 1
             ;;
 
         3|"asc"|"mas"|"store"|"pkg")
@@ -400,9 +503,10 @@ while true; do
     echo "  4)  Test"
     echo "  5)  Clean"
     echo "  6)  DMG, store shape     (signed, for you — task 2 built like task 3)"
+    echo "  7)  Install              (task 6's DMG into /Applications, and run it)"
     echo "  q)  Quit"
     echo ""
-    read -p "Select a task (1-6 or q): " input
+    read -p "Select a task (1-7 or q): " input
 
     # A failed task leaves the menu up — you almost always want another go at
     # it. Only the quit task ends the loop.
