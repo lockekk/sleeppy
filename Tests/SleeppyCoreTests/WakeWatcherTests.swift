@@ -212,6 +212,45 @@ final class WakeWatcherTests: XCTestCase {
         XCTAssertEqual(sleepRequests, 1)
     }
 
+    /// The one that was actually costing sleeps, and the reason this file grew
+    /// a third bookkeeping case.
+    ///
+    /// `sharingd` takes out `Handoff` while Continuity advertises, and holds it
+    /// for minutes — median 2m12s across 135 holds on this Mac, longest 14m57s.
+    /// It coincided with only 3 of the last 22 full wakes, but a cooldown worth
+    /// setting expires well inside one, so whenever it did coincide the watch
+    /// stood down about two seconds in and that wake went unslept. Intermittent
+    /// by nature, which is why it read as the feature being unreliable rather
+    /// than broken. From `pmset -g log`:
+    ///
+    ///     10:33:08  Wake — USB2_wake … /HID Activity
+    ///     10:33:09  sharingd Created  PreventUserIdleSystemSleep "Handoff"
+    ///     10:33:38  ← cooldown would have expired here
+    ///     10:36:01  sharingd Released PreventUserIdleSystemSleep "Handoff"
+    func testHandoffAdvertisingIsNeverWork() {
+        assertions.handoffAdvertising()
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        XCTAssertTrue(watcher.isWatching, "Continuity advertising is not work")
+        // Held throughout, well past the cooldown, exactly as the log shows.
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 1)
+    }
+
+    /// The limit of the exemption above. `sharingd` also runs AirDrop, and a
+    /// transfer in flight is work worth keeping the machine up for, so the
+    /// process is excused by assertion name and never wholesale.
+    func testSharingdUnderAnotherNameIsStillWork() {
+        assertions.startAirDropTransfer()
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 0)
+        XCTAssertFalse(watcher.isWatching)
+    }
+
     /// One reason is watched and only one. A knocked desk is what this feature
     /// is for, and a wake the classifier could not read is not evidence of one.
     func testOnlyHIDWakesAreWatched() {
@@ -433,6 +472,24 @@ private final class FakeSleepAssertions: SleepAssertionReading {
         held = [SleepAssertion(type: "PreventUserIdleSystemSleep",
                                name: "Powerd - Prevent sleep while display is on",
                                owner: "powerd")]
+    }
+
+    /// What `sharingd` holds from the instant of every full wake while
+    /// Continuity re-advertises, read verbatim off a live Mac. Like the two
+    /// above it is present on every wake, and it outlasts any usable cooldown.
+    func handoffAdvertising() {
+        held = [SleepAssertion(type: "PreventUserIdleSystemSleep",
+                               name: "Handoff",
+                               owner: "sharingd")]
+    }
+
+    /// The same process doing something that genuinely is work. The name is
+    /// invented — only `Handoff` has been read off a live Mac — which is the
+    /// point: an unrecognised name from this owner must still count.
+    func startAirDropTransfer() {
+        held = [SleepAssertion(type: "PreventUserIdleSystemSleep",
+                               name: "AirDrop transfer in progress",
+                               owner: "sharingd")]
     }
 
     func finish() { held = [] }

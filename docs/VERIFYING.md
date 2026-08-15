@@ -240,9 +240,13 @@ Two things to look at rather than past:
   on" whenever the screen is lit. It is excluded by owner, because counting it
   would stand the watch down on every wake there has ever been.
 - **If `machine busy:` reads `yes` on a Mac doing nothing**, that is the thing
-  to report. The line names the owner, which is the whole diagnosis — `sharingd`
-  holding `Handoff` has been seen here, transiently. Something holding one of
-  these permanently would make the feature look broken.
+  to report. The line names the owner, which is the whole diagnosis. `sharingd`
+  holding `Handoff` is the one already known and already excluded: it is up at
+  every wake for minutes at a time, and counting it stopped the feature firing
+  at all until 2026-08-15. Anything *else* holding one across a whole cooldown
+  would make the feature look broken in exactly the same way, and the fix is
+  the same — read the owner and name, decide whether it is work, add it to
+  `SleepAssertion.bookkeepingNames` if it is not.
 
 ### 3e2. A sleep from elsewhere ends the watch
 

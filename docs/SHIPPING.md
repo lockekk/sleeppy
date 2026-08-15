@@ -332,6 +332,35 @@ work, so standing down for it is correct, but a Mac where Handoff sat on
 permanently would see this feature rarely fire. `probe` prints the live list —
 `machine busy:` — which is how that gets diagnosed instead of guessed at.
 
+**Corrected 2026-08-15: both halves of that paragraph were wrong.** `Handoff` is
+not real work — it is Continuity advertising itself, and a sleep interrupts
+nothing. And it does not need to "sit on permanently" to break things: 135 holds
+in this Mac's log, 116 of them longer than two minutes, median 2m12s, longest
+14m57s. Any cooldown short enough to be useful expires inside one, so whenever a
+hold happened to be up at an `.hid` wake, the watch stood down about two seconds
+in and that wake went unslept. Two wakes on 2026-08-15 went that way, the first
+leaving the Mac awake 21 minutes until macOS's own idle timer got to it.
+`sharingd`/`Handoff` now joins `powerd` and `WindowServer` as bookkeeping —
+excused by assertion *name*, since the same process runs AirDrop and a transfer
+in flight is genuinely work.
+
+**It is intermittent, and that is the interesting part.** Handoff coincided with
+only 3 of the last 22 full wakes, with no relation to how long the Mac had slept
+— 13- and 14-minute sleeps produced none. Most of the 135 holds land during
+ordinary use, presumably when a Continuity device is nearby. So the feature
+worked most of the time and failed completely for minutes whenever the two
+lined up, which is why it was reported as working "not very well" rather than
+being broken. A first guess that this fired at every wake was wrong and is worth
+recording as wrong: the frequency was assumed from two observed cases before the
+other twenty were counted.
+
+The lesson worth keeping is the diagnostic one. `probe` does print the live
+list, and it never showed this, because the assertion is gone within a few
+minutes and nobody runs `probe` inside the window where it matters. What found
+it was `pmset -g log`, which timestamps assertions taken and released and can be
+read *after* the fact. A transient that only exists during the cooldown is
+invisible to a tool you run afterwards.
+
 ### 4.2 Screen-sharing sessions still get slept on *(mostly closed 2026-08-14)*
 
 `CLAUDE.md` lists it under Known gaps: screen sharing is invisible to both the

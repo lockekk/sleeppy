@@ -37,11 +37,53 @@ public struct SleepAssertion: Equatable {
     /// Both are the display being on, restated. Counting either one means the
     /// watch stands down at the moment of every wake — which is exactly what it
     /// did, on this Mac, until this was found in `pmset -g log`.
+    ///
+    /// A third holder is excused by *name* rather than by owner: see
+    /// `bookkeepingNames`.
     public var isSystemBookkeeping: Bool {
-        Self.systemOwners.contains(owner.lowercased())
+        let owner = self.owner.lowercased()
+        if Self.systemOwners.contains(owner) { return true }
+        return Self.bookkeepingNames[owner]?.contains(name.lowercased()) ?? false
     }
 
+    /// Owners whose every assertion is bookkeeping.
     static let systemOwners: Set<String> = ["powerd", "windowserver"]
+
+    /// Owners only *some* of whose assertions are bookkeeping, named exactly.
+    ///
+    /// `sharingd` holds `PreventUserIdleSystemSleep` named `Handoff` while
+    /// Continuity advertises itself — not work anybody asked for, and nothing
+    /// a sleep would interrupt. `docs/SHIPPING.md` saw it during development,
+    /// called it real work, and guessed it mattered only on a Mac where it
+    /// "sat on permanently". Both halves were wrong. It is not work, and it
+    /// does not need to sit on permanently: 135 holds in this Mac's log, 116
+    /// of them longer than two minutes, median 2m12s, longest 14m57s. Any
+    /// cooldown short enough to be useful expires inside one. Every hold reads
+    /// `Released` rather than `TimedOut`, so it ends on sharingd's own timer
+    /// rather than because a job finished.
+    ///
+    /// It does *not* fire at every wake — 3 of the last 22 full wakes, with no
+    /// relation to how long the Mac slept (13- and 14-minute sleeps produced
+    /// none). Most holds land during ordinary use instead, presumably when a
+    /// Continuity device is nearby. That is what made this so hard to see: the
+    /// feature worked most of the time and failed for minutes at a stretch
+    /// whenever the two coincided. Both wakes reported on 2026-08-15 were
+    /// coincidences of exactly that kind, read from `pmset -g log`:
+    ///
+    ///     10:33:08  Wake — USB2_wake … /HID Activity
+    ///     10:33:09  sharingd Created  PreventUserIdleSystemSleep "Handoff"
+    ///     10:33:38  ← cooldown would have expired here
+    ///     10:36:01  sharingd Released PreventUserIdleSystemSleep "Handoff"
+    ///     10:54:35  Sleep — 'Idle Sleep', macOS getting there 21 minutes late
+    ///
+    /// Named rather than excusing `sharingd` outright, because that process
+    /// also runs AirDrop and a transfer in flight is real work. Only `Handoff`
+    /// has ever appeared from it here, so what AirDrop calls its assertion is
+    /// unknown — matching the one name that has been read off a live machine
+    /// leaves anything else counting as work, which is the safe direction.
+    static let bookkeepingNames: [String: Set<String>] = [
+        "sharingd": ["handoff"],
+    ]
 }
 
 public protocol SleepAssertionReading {
