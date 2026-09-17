@@ -20,7 +20,12 @@ public final class Preferences {
     public static let quietRange: ClosedRange<TimeInterval> = 0.5...30
     /// Long enough that a person fetching a coffee is not slept on, short
     /// enough that an accidental wake does not cost an hour of battery.
-    public static let wakeCooldownRange: ClosedRange<TimeInterval> = 15...900
+    ///
+    /// The floor was 15 seconds until somebody watching a knocked desk decided
+    /// that was fifteen seconds of a lit screen too many. A watch this short
+    /// leans on the checks rather than on the wait: any input at all still ends
+    /// it, and the sleep it asks for is a countdown anybody can click away.
+    public static let wakeCooldownRange: ClosedRange<TimeInterval> = 10...900
 
     private let defaults: UserDefaults
 

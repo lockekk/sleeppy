@@ -135,7 +135,7 @@ If you'd rather the cell weren't red, that's one line in
 ## 3. Sleeping again after an accidental wake
 
 Turn on **Sleep again after an accidental wake** in Preferences and set **If
-untouched for** to `15` seconds — the minimum, so tests take seconds rather than
+untouched for** to `10` seconds — the minimum, so tests take seconds rather than
 minutes. Put the real value back when you're done.
 
 The watch shows in the menu bar as a dimmed `m:ss` — `0:15` down to `0:01` at
@@ -253,7 +253,7 @@ Two things to look at rather than past:
 Wake the Mac with a key, then within the cooldown put it to sleep yourself from
 the Apple menu. Wake it again with a key and leave it be.
 
-**Expect:** the second wake starts its own fresh 15 seconds. Nothing carries
+**Expect:** the second wake starts its own fresh 10 seconds. Nothing carries
 over from the interrupted one.
 
 ---
@@ -283,7 +283,7 @@ cooldown, `pmset sleepnow`, wake with a key, and **do not touch anything** —
 but keep the SSH session open and type something in it every few seconds.
 
 **Expect:** no countdown, ever. Without this feature the Mac would sleep after
-15 seconds and drop you, because typing over SSH is invisible to the input
+10 seconds and drop you, because typing over SSH is invisible to the input
 monitor by design.
 
 Disconnect the SSH session and repeat: the countdown should now appear as

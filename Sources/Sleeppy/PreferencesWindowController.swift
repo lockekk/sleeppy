@@ -82,7 +82,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
                   range: Preferences.quietRange, increment: 0.5,
                   action: #selector(quietChanged))
         configure(field: cooldownField, stepper: cooldownStepper,
-                  range: Preferences.wakeCooldownRange, increment: 15,
+                  range: Preferences.wakeCooldownRange, increment: 5,
                   action: #selector(cooldownChanged))
 
         autoSleepCheckbox.target = self

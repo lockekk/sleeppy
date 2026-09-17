@@ -8,7 +8,7 @@ import Foundation
 public enum WakeWatchReadout {
     /// `m:ss`, for the whole watch including its last minute.
     ///
-    /// A cooldown runs from 15 seconds to 15 minutes, so a bare number would
+    /// A cooldown runs from 10 seconds to 15 minutes, so a bare number would
     /// read as seconds when it meant minutes; and switching format partway
     /// would drop the readout from `1:00` to `59`, which looks like a fault
     /// rather than a tick.
