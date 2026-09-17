@@ -49,10 +49,11 @@ down to waiting on the mouse.
 | Action | Result |
 |---|---|
 | Left click | Start the sequence · pause a running one · continue a paused one |
-| Right click | Menu: Sleep/Pause/Continue, Cancel Sleep, last sleep, sleep history, Preferences…, About, Quit |
+| Right click | Menu: Sleep/Pause/Continue, Cancel Sleep, Keep Awake, last sleep, sleep history, Preferences…, About, Quit |
 
 The menu carries shortcuts, live while it's open: **⌘S** to sleep, **⌘P** to
-pause and to continue, **⌘C** to cancel, plus the usual **⌘,** and **⌘Q**. These
+pause and to continue, **⌘C** to cancel, **⌘K** to keep the Mac awake, plus the
+usual **⌘,** and **⌘Q**. These
 are menu key equivalents, not system-wide hotkeys — they work with the menu in
 front of you, not from another app. (Cancel would rather be ⌘. , but macOS reads
 that as Escape while a menu is open and closes the menu instead.)
@@ -79,7 +80,7 @@ mouse could have caused:
 - **If the Mac is working** — a backup, a download, an export, a screen-sharing
   session — it stands down too. macOS already tracks this, and a machine with
   nobody at the desk is not the same thing as an idle one.
-- **Touch nothing for the whole cooldown** (1 minute by default) and it runs
+- **Touch nothing for the whole cooldown** (10 seconds by default) and it runs
   the normal sleep sequence and puts the Mac back.
 
 Every other wake is left alone. The lid, the power button and the power adapter
@@ -98,6 +99,22 @@ doesn't read as a sleep you asked for. Touching anything clears it, and **Cancel
 Sleep** in the right-click menu calls it off without touching the keyboard. When
 it reaches zero the ordinary countdown starts, which is your last chance to catch
 it.
+
+## Keeping it awake
+
+The opposite switch, for the times you want the Mac to stay up: **Keep Awake**
+in the right-click menu. Tick it and the moon becomes a cup, and the Mac will
+not dim, lock or doze off on its own until you untick it — a long download, a
+build, a recipe on the counter, a film.
+
+It holds the same power assertion `caffeinate -di` does, so anything that lists
+what is keeping a Mac awake will name Sleeppy as the reason rather than leaving
+you guessing.
+
+Two things end it deliberately. Clicking the moon to sleep turns it off first —
+asking for a sleep outranks asking to stay up — and so does quitting. It is
+**always off when Sleeppy launches**: a Mac that quietly refuses to sleep after
+a restart, with nobody left to remember why, is the problem this app is for.
 
 ## Sleep history
 

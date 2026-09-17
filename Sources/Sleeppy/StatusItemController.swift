@@ -30,6 +30,9 @@ final class StatusItemController: NSObject {
     /// The only way out of the sequence, now that clicking pauses instead of
     /// cancelling. Hidden while there is nothing to cancel.
     private let cancelItem = NSMenuItem(title: "Cancel Sleep", action: nil, keyEquivalent: "")
+    /// The opposite verb to everything else in here, so it sits with the other
+    /// two rather than down among the reading matter.
+    private let keepAwakeItem = NSMenuItem(title: "Keep Awake", action: nil, keyEquivalent: "")
     private let lastSleepItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let historyItem = NSMenuItem(title: "Sleep History", action: nil, keyEquivalent: "")
     private let historySubmenu = NSMenu()
@@ -38,6 +41,10 @@ final class StatusItemController: NSObject {
     /// without the other's news going stale; see `refresh()`.
     private var phase: SleepPhase = .idle
     private var watchRemaining: TimeInterval?
+    /// Whether the Mac is being held awake. Not a phase and not a watch — it
+    /// outlives both — so it rides alongside them and only ever changes the
+    /// icon and the idle tooltip.
+    private var isKeepingAwake = false
 
     /// Decides whether the stillness readout is pulsing. Stateful across
     /// frames, and reset whenever the sequence leaves the stillness wait.
@@ -51,6 +58,7 @@ final class StatusItemController: NSObject {
     /// in a way a stray click is not, so it never asks for a second click.
     var onToggle: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onToggleKeepAwake: (() -> Void)?
     var onOpenPreferences: (() -> Void)?
 
     /// Whether starting a sleep currently takes a double click. Read when the
@@ -97,6 +105,20 @@ final class StatusItemController: NSObject {
         return image
     }
 
+    /// What the item wears while sleep is being held off.
+    ///
+    /// A cup rather than a crossed-out moon: it is the idiom every other app
+    /// that does this uses — Caffeine on Linux, KeepingYouAwake here — and it
+    /// reads at menu bar size, which a moon with a line through it does not.
+    private static var awakeIcon: NSImage? {
+        let image = NSImage(
+            systemSymbolName: "cup.and.saucer.fill",
+            accessibilityDescription: "Sleeppy — keeping this Mac awake"
+        )
+        image?.isTemplate = true
+        return image
+    }
+
     private func buildMenu() {
         // Assigned here rather than at the property, so the targets set at the
         // end of this method have an action to attach to.
@@ -115,6 +137,11 @@ final class StatusItemController: NSObject {
         cancelItem.keyEquivalent = "c"
         cancelItem.isHidden = true
         menu.addItem(cancelItem)
+        keepAwakeItem.action = #selector(toggleKeepAwake)
+        // ⌘K, free for the same reason ⌘C was: nothing in a status menu is a
+        // system hotkey, and these are live only while the menu is open.
+        keepAwakeItem.keyEquivalent = Self.keepAwakeKey
+        menu.addItem(keepAwakeItem)
         menu.addItem(.separator())
 
         // Rebuilt from history every time the menu opens; see refreshHistory().
@@ -202,6 +229,10 @@ final class StatusItemController: NSObject {
 
     @objc private func cancelSleep() {
         onCancel?()
+    }
+
+    @objc private func toggleKeepAwake() {
+        onToggleKeepAwake?()
     }
 
     @objc private func openPreferences() {
@@ -328,6 +359,14 @@ final class StatusItemController: NSObject {
         )
     }
 
+    /// Reflects the keep-awake switch: a tick beside the menu item, a cup in
+    /// place of the moon, and a tooltip that says what the cup means.
+    func renderKeepAwake(_ on: Bool) {
+        isKeepingAwake = on
+        keepAwakeItem.state = on ? .on : .off
+        refresh()
+    }
+
     /// Reflects a phase in the menu bar. Called on every tick, so it does no
     /// work beyond setting a title and a tooltip.
     func render(_ phase: SleepPhase) {
@@ -348,6 +387,11 @@ final class StatusItemController: NSObject {
     /// only ever runs while the driver is idle, and the instant it ends it arms
     /// the driver, whose own readout takes the line over.
     private func refresh() {
+        // The icon says which of the two things this app does is in force, and
+        // it survives every phase: a sequence can run while the switch is on,
+        // for the second it takes the arming to turn it off.
+        statusItem.button?.image = isKeepingAwake ? Self.awakeIcon : Self.icon
+
         // The pulse is measured across frames of one stillness wait. Anywhere
         // else the history is stale, and a wait that opened on the dim half of
         // an old pulse would flicker on its first frame.
@@ -383,6 +427,7 @@ final class StatusItemController: NSObject {
     /// open — a status menu's key equivalents are not system-wide hotkeys.
     private static let sleepKey = "s"
     private static let pauseKey = "p"
+    private static let keepAwakeKey = "k"
 
     /// The action item's verb and its key, always together: an item whose title
     /// changes with the phase but whose shortcut doesn't would be lying about
@@ -404,7 +449,10 @@ final class StatusItemController: NSObject {
         switch phase {
         case .idle:
             setTitle("")
-            button.toolTip = "Sleeppy — \(startGesture) to sleep"
+            button.toolTip = isKeepingAwake
+                ? "Keep Awake is on — this Mac will not sleep on its own · "
+                    + "\(startGesture) to sleep it now"
+                : "Sleeppy — \(startGesture) to sleep"
             setAction("Sleep Now", key: Self.sleepKey)
             cancelItem.isHidden = true
 

@@ -327,6 +327,39 @@ Anything the app says here should quote macOS. If an alert asserts a *reason* �
 that the build is unsigned, that it is in the wrong folder — that wording has
 crept back in and is wrong for an App Store install.
 
+## 3h. Keep Awake holds the Mac up, and lets go again
+
+Five minutes, and the only part that needs a human is the menu and the icon —
+the assertion itself is readable from a terminal, which is what makes this
+cheap.
+
+1. Right click the moon and choose **Keep Awake**.
+2. **Expect** the moon to become a cup, and a tick beside the menu item.
+3. In a terminal:
+
+   ```bash
+   pmset -g assertions | grep -i sleeppy
+   ```
+
+   **Expect** two lines, `PreventUserIdleDisplaySleep` and
+   `PreventUserIdleSystemSleep`, both named `Sleeppy — Keep Awake`.
+4. Leave the Mac alone past its display-sleep timeout (System Settings ▸ Lock
+   Screen). **Expect** the screen still lit.
+5. Untick **Keep Awake**. **Expect** the cup back to a moon, and the `pmset`
+   command above to print nothing.
+6. Tick it again, then **click the moon to sleep**. **Expect** the tick and the
+   cup to go as the countdown starts — asking for a sleep outranks asking to
+   stay up — and the assertions to be gone when the Mac comes back.
+7. Quit Sleeppy while it is ticked, relaunch, and confirm it comes back
+   **unticked** with no assertion held.
+
+**The failure to watch for** is step 5 or 6 leaving an assertion behind. A held
+assertion outlives the menu item that explains it, and a Mac that will not sleep
+with nothing on screen saying why is the exact complaint this app answers.
+
+Step 7 is not a nicety: the switch is deliberately not persisted, and a build
+that remembered it would keep a Mac awake across a restart with no visible cause.
+
 ---
 
 ## 4. The three sleep routes

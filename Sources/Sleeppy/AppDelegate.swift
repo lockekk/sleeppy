@@ -8,6 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController!
     private var driver: SleepDriver!
     private var wakeWatcher: WakeWatcher!
+    /// The other direction: holding the Mac awake rather than sleeping it. Off
+    /// at every launch on purpose — a Mac that silently refuses to sleep after
+    /// a restart, with nobody left to remember why, is the failure this app
+    /// exists to prevent.
+    private let keepAwake = KeepAwake()
     private var preferencesWindow: PreferencesWindowController?
     /// Timing handed in by `Sleeppy sleep --countdown … --quiet …`, in force for
     /// one sequence only. Nil the rest of the time, which is every click.
@@ -48,7 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // not only in the five seconds at the end of it.
             statusItem?.renderWatch(remaining)
         }
-        wakeWatcher.onSleepRequested = { [weak driver] in
+        wakeWatcher.onSleepRequested = { [weak self, weak driver] in
+            // Belt and braces: the watch stands down while anything holds sleep
+            // off, this assertion included, so it should never reach here with
+            // the switch on.
+            self?.keepAwake.turnOff()
             // Into the normal sequence rather than straight to `pmset`, so an
             // automatic sleep gets the same stillness check, the same history
             // entry, and the same last chance to pause it as a clicked one.
@@ -75,9 +84,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.wakeWatcher.cancel()
             self?.driver.cancel()
         }
+        keepAwake.onChange = { [weak statusItem] isOn in
+            statusItem?.renderKeepAwake(isOn)
+        }
+        statusItem.onToggleKeepAwake = { [weak self] in
+            self?.toggleKeepAwake()
+        }
         statusItem.onOpenPreferences = { [weak self] in
             self?.showPreferences()
         }
+    }
+
+    /// Turns the Caffeine switch over, and calls off anything that was already
+    /// heading for a sleep.
+    ///
+    /// The assertion alone would very nearly do it — the wake watch asks what
+    /// is holding sleep off and would find this one — but a countdown already
+    /// running answers to nobody's assertions, and watching one tick down after
+    /// ticking "Keep Awake" would be absurd.
+    private func toggleKeepAwake() {
+        do {
+            try keepAwake.toggle()
+        } catch {
+            presentKeepAwakeFailure(error)
+            return
+        }
+        guard keepAwake.isOn else { return }
+        wakeWatcher.cancel()
+        driver.cancel()
     }
 
     /// Carries out what a click meant.
@@ -88,6 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// anyway, but the user taking the wheel should not wait on a tick.
     private func perform(_ action: ClickAction) {
         wakeWatcher.cancel()
+        // Asking for a sleep is the one thing that outranks the switch. A
+        // forced sleep goes straight past the assertion anyway, so leaving it
+        // held would only mean waking up to a Mac still refusing to doze, with
+        // the menu item explaining why nobody read it.
+        if case .arm = action { keepAwake.turnOff() }
 
         switch action {
         case .ignore:
@@ -254,6 +293,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return "Sleeping now will disconnect them."
         }
         return "Sleeping now will disconnect \(ListFormatter.localizedString(byJoining: hosts))."
+    }
+
+    /// Power management refusing an assertion has never been seen on this Mac,
+    /// but a switch that silently does not switch is the kind of thing somebody
+    /// finds out about when their Mac sleeps mid-presentation.
+    private func presentKeepAwakeFailure(_ error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Sleeppy could not keep this Mac awake."
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private func presentSleepFailure(_ error: Error) {
