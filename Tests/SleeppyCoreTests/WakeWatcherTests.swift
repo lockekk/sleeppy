@@ -238,6 +238,70 @@ final class WakeWatcherTests: XCTestCase {
         XCTAssertEqual(sleepRequests, 1)
     }
 
+    /// The failure traced on 2026-09-17, and the reason work now has to last.
+    ///
+    /// `runningboardd` takes out a `PreventUserIdleSystemSleep` on behalf of
+    /// whichever background network service woke up with the Mac, and drops it
+    /// one second later. Ten seconds into a thirty-second cooldown, with nobody
+    /// touching anything:
+    ///
+    ///     18:22:24  Wake … USB2_wake … /UserActivity Assertion
+    ///     18:22:34  runningboardd  …nsurlsessiond…:com.apple.CFNetwork.StorageDB
+    ///     18:22:35  gone again
+    ///
+    /// One tick against it ended the watch for good. What that looked like from
+    /// the menu bar was a countdown reaching 0:20 and disappearing.
+    func testAnAssertionHeldForOneSecondDoesNotEndTheWatch() {
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 10)
+        assertions.networkServiceBlip()
+        run(watcher, seconds: 1)
+        XCTAssertTrue(watcher.isWatching, "a second is not work")
+        assertions.finish()
+
+        run(watcher, seconds: 120)
+        XCTAssertEqual(sleepRequests, 1)
+    }
+
+    /// The other side of it: something that is still there three seconds later
+    /// is real, and the watch ends as it always did. The wait is what is new —
+    /// a backup is not slept through while it is being given the benefit of the
+    /// doubt.
+    func testWorkThatLastsStandsTheWatchDownAfterTheGrace() {
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 10)
+        assertions.startBackup()
+        run(watcher, seconds: 2)
+        XCTAssertTrue(watcher.isWatching, "still inside the grace")
+
+        run(watcher, seconds: 2)
+        XCTAssertFalse(watcher.isWatching, "a backup is work")
+        run(watcher, seconds: 200)
+        XCTAssertEqual(sleepRequests, 0)
+    }
+
+    /// A blip landing exactly on the deadline delays the sleep rather than
+    /// cancelling it, and delays it only by its own length: the deadline itself
+    /// never moves.
+    func testABlipAtTheDeadlineDelaysTheSleepRatherThanCancellingIt() {
+        let watcher = makeWatcher()
+        watcher.systemDidWake()
+
+        run(watcher, seconds: 119)
+        assertions.networkServiceBlip(service: "com.apple.akd")
+        run(watcher, seconds: 2)
+        XCTAssertEqual(sleepRequests, 0, "not slept into something unresolved")
+        XCTAssertTrue(watcher.isWatching)
+
+        assertions.finish()
+        run(watcher, seconds: 1)
+        XCTAssertEqual(sleepRequests, 1, "and it goes the moment the blip clears")
+    }
+
     /// The limit of the exemption above. `sharingd` also runs AirDrop, and a
     /// transfer in flight is work worth keeping the machine up for, so the
     /// process is excused by assertion name and never wholesale.
@@ -584,6 +648,17 @@ private final class FakeSleepAssertions: SleepAssertionReading {
         held = [SleepAssertion(type: "PreventUserIdleSystemSleep",
                                name: "AirDrop transfer in progress",
                                owner: "sharingd")]
+    }
+
+    /// What `runningboardd` holds on behalf of a background network service for
+    /// about a second after a wake, read verbatim off a live Mac. The service
+    /// in the name changes — `nsurlsessiond` on one wake, `akd` on the next —
+    /// so this is the shape of the thing rather than a name worth matching.
+    func networkServiceBlip(service: String = "com.apple.nsurlsessiond") {
+        held = [SleepAssertion(
+            type: "PreventUserIdleSystemSleep",
+            name: "osservice<\(service)(501)>624-966-111208:com.apple.CFNetwork.StorageDB",
+            owner: "runningboardd")]
     }
 
     func finish() { held = [] }

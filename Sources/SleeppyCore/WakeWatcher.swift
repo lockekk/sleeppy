@@ -50,6 +50,13 @@ public final class WakeWatcher {
     /// first second.
     private static let wakeEventGrace: TimeInterval = 1.5
 
+    /// How long something has to hold sleep off before it counts as work.
+    ///
+    /// Three seconds, against a blip measured at one. A backup, an export or a
+    /// download lasts minutes and clears this without noticing; the assertions
+    /// that come and go with a wake do not.
+    private static let workGrace: TimeInterval = 3
+
     private let configProvider: () -> Config
     private let reasonReader: WakeReasonReading
     private let input: InputActivityMonitoring
@@ -65,6 +72,10 @@ public final class WakeWatcher {
     private var startedAt: TimeInterval?
     private var cooldownEnd: TimeInterval?
     private var activeConfig: Config?
+    /// When the work now in progress was first seen, or nil when the machine is
+    /// idle. Cleared the moment nothing is holding sleep off, so only a
+    /// *continuous* hold ever reaches `workGrace`.
+    private var workSeenSince: TimeInterval?
 
     /// The machine has slept and the screen has not come back on since.
     ///
@@ -223,10 +234,36 @@ public final class WakeWatcher {
         // A backup that starts during the cooldown is the commonest way this
         // collides with work at all, since wake-triggered backups and syncs
         // begin seconds after the wake being watched.
+        //
+        // Work has to *last* to count. `runningboardd` takes out a
+        // `PreventUserIdleSystemSleep` on behalf of whichever background network
+        // service woke up with the Mac and drops it again a second later,
+        // traced on this machine on 2026-09-17:
+        //
+        //     18:22:24  Wake … USB2_wake … /UserActivity Assertion
+        //     18:22:34  runningboardd  …nsurlsessiond…:com.apple.CFNetwork.StorageDB
+        //     18:22:35  gone again
+        //
+        // One tick against that ended the watch for good, ten seconds into a
+        // thirty-second cooldown — a countdown that reached 0:20 and vanished
+        // with nobody touching anything. The cycle before it was `akd` rather
+        // than `nsurlsessiond`, so these are named after whatever service is
+        // waking; excusing them by name the way `Handoff` is excused would last
+        // until the next one.
         if timestamp - startedAt >= Self.wakeEventGrace, !workInProgress().isEmpty {
-            stopWatching()
+            let since = workSeenSince ?? timestamp
+            workSeenSince = since
+            if timestamp - since >= Self.workGrace {
+                stopWatching()
+                return
+            }
+            // Too early to call it work, and too early to sleep through it
+            // either. The deadline does not move, so a blip that lands at the
+            // end of a cooldown costs the sleep the length of the blip.
+            publish()
             return
         }
+        workSeenSince = nil
 
         guard timestamp >= cooldownEnd else {
             publish()
@@ -270,6 +307,7 @@ public final class WakeWatcher {
         startedAt = nil
         cooldownEnd = nil
         activeConfig = nil
+        workSeenSince = nil
         if wasWatching { publish() }
     }
 
