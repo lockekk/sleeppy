@@ -251,6 +251,100 @@ final class WakeWatcherTests: XCTestCase {
         XCTAssertFalse(watcher.isWatching)
     }
 
+    // MARK: - Wakes that are not wakes
+
+    /// The failure reported on 2026-09-12, and the reason the screen is now
+    /// watched separately from the machine.
+    ///
+    /// This Mac takes maintenance wakes all night, so it is usually already in
+    /// DarkWake when somebody touches the mouse. That does not wake it — it
+    /// promotes it — and `didWakeNotification` fired hours earlier against the
+    /// maintenance wake, which is correctly not watched:
+    ///
+    ///     19:39:43  DarkWake from Deep Idle … rtc/Maintenance
+    ///     20:03:26  Wake — DarkWake to FullWake … due to HID Activity
+    ///
+    /// 0 of 5 promoted wakes were slept in the two days before this, against
+    /// 2 of 4 direct ones, and one of them left the Mac awake 224 minutes.
+    func testAPromotedDarkWakeArmsWhenTheScreenComesOn() {
+        let watcher = makeWatcher()
+        watcher.systemWillSleep()
+
+        // The maintenance wake. Nothing to watch, and nothing is watched.
+        reader.reason = .scheduled
+        watcher.systemDidWake()
+        XCTAssertFalse(watcher.isWatching, "a timer wake is not a knocked desk")
+
+        // Minutes of DarkWake, screen still off, then the mouse is nudged.
+        clock += 1_400
+        input.lastInputAt = clock
+        reader.reason = .hid
+        watcher.screensDidWake()
+
+        XCTAssertTrue(watcher.isWatching, "the promotion is the wake that counts")
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 1)
+    }
+
+    /// The reason `screensDidWake()` is not simply wired to `systemDidWake()`.
+    ///
+    /// The screen also comes on when it has merely timed out in front of
+    /// somebody who never left, and arming there would sleep a Mac being read
+    /// from — a worse bug than the one being fixed. Only a screen coming back
+    /// from an actual sleep counts.
+    func testAScreenThatMerelyTimedOutArmsNothing() {
+        let watcher = makeWatcher()
+        reader.reason = .hid
+
+        // No sleep anywhere in this sequence: the machine never went away.
+        watcher.screensDidWake()
+
+        XCTAssertFalse(watcher.isWatching)
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 0)
+    }
+
+    /// The flag is spent by the first screen wake, not held indefinitely.
+    /// Otherwise an evening's second display timeout would arm a watch on the
+    /// strength of a sleep that happened hours earlier.
+    func testOnlyTheFirstScreenWakeAfterASleepCounts() {
+        let watcher = makeWatcher()
+        watcher.systemWillSleep()
+        reader.reason = .hid
+
+        watcher.screensDidWake()
+        XCTAssertTrue(watcher.isWatching)
+        watcher.cancel()
+
+        // Display times out later in the same session and comes back.
+        clock += 3_600
+        input.lastInputAt = clock
+        watcher.screensDidWake()
+
+        XCTAssertFalse(watcher.isWatching, "no sleep since, so nothing to watch for")
+        run(watcher, seconds: 121)
+        XCTAssertEqual(sleepRequests, 0)
+    }
+
+    /// A direct full wake still arms through `systemDidWake()`, and the screen
+    /// notification that follows it a moment later must not double-arm into a
+    /// second, later deadline.
+    func testADirectWakeIsNotRearmedByTheScreenFollowingIt() {
+        let watcher = makeWatcher()
+        watcher.systemWillSleep()
+        reader.reason = .hid
+        watcher.systemDidWake()
+        XCTAssertTrue(watcher.isWatching)
+
+        // Half the cooldown gone, then the screen reports itself awake.
+        run(watcher, seconds: 60)
+        watcher.screensDidWake()
+
+        // 61 more seconds: enough for the original deadline, not for a restart.
+        run(watcher, seconds: 61)
+        XCTAssertEqual(sleepRequests, 1, "the screen must not have moved the deadline")
+    }
+
     /// One reason is watched and only one. A knocked desk is what this feature
     /// is for, and a wake the classifier could not read is not evidence of one.
     func testOnlyHIDWakesAreWatched() {

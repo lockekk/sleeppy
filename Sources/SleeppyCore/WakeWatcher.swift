@@ -66,6 +66,15 @@ public final class WakeWatcher {
     private var cooldownEnd: TimeInterval?
     private var activeConfig: Config?
 
+    /// The machine has slept and the screen has not come back on since.
+    ///
+    /// This is the whole difference between a wake and a screen that merely
+    /// timed out while somebody sat in front of it, and `screensDidWake()`
+    /// turns on it. Set when the system sleeps, cleared by the first screen
+    /// wake after that — so the second nudge of an evening, with no sleep in
+    /// between, arms nothing.
+    private var awaitingFirstScreenWake = false
+
     /// The cooldown ran out untouched: put the machine back to sleep.
     public var onSleepRequested: (() -> Void)?
     /// Seconds left of the current watch, or nil when nothing is being watched.
@@ -138,11 +147,47 @@ public final class WakeWatcher {
         startTimer()
     }
 
+    /// Call when the screen comes on, which on this hardware is not the same
+    /// event as the machine waking.
+    ///
+    /// A Mac with maintenance wakes — this one has several an hour — spends
+    /// much of the night in DarkWake: awake, screen off, nobody notified.
+    /// Nudging the mouse then does not wake it, it *promotes* it, and the log
+    /// says so in as many words:
+    ///
+    ///     19:39:43  DarkWake from Deep Idle … rtc/Maintenance
+    ///     20:03:26  Wake — DarkWake to FullWake … due to HID Activity
+    ///
+    /// `NSWorkspace.didWakeNotification` means the system woke from sleep, and
+    /// a promotion is not that: it fired back at 19:39 against a maintenance
+    /// wake, which is correctly not watched, and nothing at all fired at 20:03.
+    /// Measured over two days, every promoted wake went unslept — 0 of 5,
+    /// against 2 of 4 direct wakes — and the Mac sat awake for up to 224
+    /// minutes until somebody clicked the moon.
+    ///
+    /// The screen coming on is the event that was missing. It is not enough on
+    /// its own, though: it also fires when the display has merely timed out in
+    /// front of somebody who is still there, and arming on that would sleep a
+    /// Mac being read from. Hence the flag — the screen must be coming back
+    /// from an actual sleep, not from its own idle timer.
+    public func screensDidWake() {
+        guard awaitingFirstScreenWake else { return }
+        // Spent either way. The screen is on now, so whatever comes next is a
+        // display timeout in front of somebody, not a machine coming back.
+        awaitingFirstScreenWake = false
+        // A direct wake posts both notifications, and this one arrives second.
+        // Starting over on it would push a deadline the menu bar is already
+        // counting down, so a watch that is running is left to finish.
+        guard !isWatching else { return }
+        systemDidWake()
+    }
+
     /// Call when the machine is going to sleep, whoever asked for it. A sleep
     /// that arrives by any other route is a fine outcome — it is the outcome
     /// this was working towards — so the watch just ends.
     public func systemWillSleep() {
         stopWatching()
+        awaitingFirstScreenWake = true
     }
 
     /// Call when the user takes the wheel, e.g. arms a sleep of their own.

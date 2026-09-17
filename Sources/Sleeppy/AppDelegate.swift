@@ -182,10 +182,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                            name: NSWorkspace.didWakeNotification, object: nil)
         center.addObserver(self, selector: #selector(systemWillSleep),
                            name: NSWorkspace.willSleepNotification, object: nil)
+        // The screen, separately from the machine. On a Mac that takes
+        // maintenance wakes all night, a mouse nudge often promotes a DarkWake
+        // to a full one rather than waking anything, and only this fires for
+        // that. WakeWatcher decides whether it counts; see screensDidWake().
+        center.addObserver(self, selector: #selector(screensDidWake),
+                           name: NSWorkspace.screensDidWakeNotification, object: nil)
     }
 
     @objc private func systemDidWake() {
         wakeWatcher.systemDidWake()
+    }
+
+    @objc private func screensDidWake() {
+        wakeWatcher.screensDidWake()
     }
 
     @objc private func systemWillSleep() {
