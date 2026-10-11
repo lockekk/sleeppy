@@ -57,14 +57,10 @@ done
 
 swift build "${build_flags[@]}" "${arch_flags[@]}"
 
-# A multi-arch build lands in .build/apple/Products/Release; a single-arch one
-# lands in the triple-specific directory `--show-bin-path` reports. The flags
-# are repeated so the query describes the same build that was just made.
-if [ "$(echo "$ARCHS" | wc -w)" -gt 1 ]; then
-    BIN_DIR="$REPO_ROOT/.build/apple/Products/Release"
-else
-    BIN_DIR="$(swift build "${build_flags[@]}" "${arch_flags[@]}" --show-bin-path)"
-fi
+# Asked of SwiftPM rather than assumed: where a multi-arch build lands is up to
+# the toolchain (Swift 6.4 uses .build/out, not .build/apple). The flags are
+# repeated so the query describes the same build that was just made.
+BIN_DIR="$(swift build "${build_flags[@]}" "${arch_flags[@]}" --show-bin-path)"
 EXECUTABLE="$BIN_DIR/$APP_NAME"
 
 if [ ! -f "$EXECUTABLE" ]; then
