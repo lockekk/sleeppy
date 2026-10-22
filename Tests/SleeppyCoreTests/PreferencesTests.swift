@@ -143,4 +143,22 @@ final class PreferencesTests: XCTestCase {
         defaults.set(Double.infinity, forKey: Preferences.Key.countdownSeconds)
         XCTAssertEqual(preferences.countdownSeconds, SleepCoordinator.Config.default.countdown)
     }
+
+    func testTheKeepAwakeLengthStartsAtTwoHoursAndIsRemembered() {
+        XCTAssertEqual(preferences.keepAwakeDuration, .default)
+
+        preferences.keepAwakeDuration = KeepAwakeDuration(minutes: 95)
+        XCTAssertEqual(Preferences(defaults: defaults).keepAwakeDuration.minutes, 95)
+    }
+
+    func testAHostileKeepAwakeLengthIsClamped() {
+        defaults.set(-100.0, forKey: Preferences.Key.keepAwakeSeconds)
+        XCTAssertEqual(preferences.keepAwakeDuration.minutes, KeepAwakeDuration.range.lowerBound)
+
+        defaults.set(1e9, forKey: Preferences.Key.keepAwakeSeconds)
+        XCTAssertEqual(preferences.keepAwakeDuration.minutes, KeepAwakeDuration.range.upperBound)
+
+        defaults.set(Double.nan, forKey: Preferences.Key.keepAwakeSeconds)
+        XCTAssertEqual(preferences.keepAwakeDuration, .default)
+    }
 }

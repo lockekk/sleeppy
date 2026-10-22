@@ -92,13 +92,18 @@ moving the cursor won't hold sleep off. Drags count as movement.
   an hour later. To call it off, right-click and choose **Cancel Sleep**.
 - Right-click for the menu: Sleep Now, Keep Awake, your last sleep, sleep
   history, Preferences, About, Support Sleeppy and Quit. While it's open, **⌘S** sleeps,
-  **⌘P** pauses or continues, **⌘C** cancels and **⌘K** toggles Keep Awake.
+  **⌘P** pauses or continues, **⌘C** cancels, **⌘K** toggles Keep Awake and
+  **⌘T** keeps the Mac awake for the time you've set.
 - Set both delays in Preferences. **Double-click to sleep** is there too, if
   one click is too easy to hit by accident.
 - Turn on **Sleep again if no action for 10 seconds after a wake**, and a Mac
   that a bumped desk or a cat wakes goes back to sleep when nobody touches it.
-- Tick **Keep Awake** for a long download or a film. The moon becomes a cup,
-  and the Mac won't dim, lock or sleep on its own until you untick it.
+- Use **Keep Awake** for a long download or a film. Choose **Indefinitely**,
+  or **For 2 h 00 min** to stop after a set time. The + and − buttons under
+  it set the hours and minutes, up to a day, without closing the menu, and you
+  can hold them down or scroll over them. The moon becomes a cup, and the Mac
+  won't dim, lock or sleep on its own until the time is up or you choose
+  **Turn Off**.
 - With **Keep awake during SSH sessions** on, which is the default, Sleeppy
   asks before a click would cut off somebody logged in from another machine.
 
@@ -159,6 +164,12 @@ lists what is keeping a Mac awake names Sleeppy.
 Clicking the moon to sleep turns it off first, and so does quitting. It is off
 every time Sleeppy launches, so a restart never leaves a Mac that refuses to
 sleep with nobody remembering why.
+
+A timed Keep Awake ends at a time on the clock, which the menu and the tooltip
+show. If the Mac sleeps in the meantime, say with the lid closed, and wakes after
+that time, Keep Awake is already off. Choosing **For …** again while it runs
+starts the time over from now. Sleeppy remembers the length you set, not
+whether Keep Awake was on.
 
 </details>
 

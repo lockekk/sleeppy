@@ -23,7 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             history: history,
             // Read per call, so the tooltip is right on the first render of the
             // session and follows the setting from then on.
-            requiresDoubleClick: { [preferences] in preferences.doubleClickToSleep }
+            requiresDoubleClick: { [preferences] in preferences.doubleClickToSleep },
+            keepAwakeDuration: preferences.keepAwakeDuration
         )
         driver = SleepDriver(
             configProvider: { [weak self] in
@@ -84,27 +85,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.wakeWatcher.cancel()
             self?.driver.cancel()
         }
-        keepAwake.onChange = { [weak statusItem] isOn in
-            statusItem?.renderKeepAwake(isOn)
+        keepAwake.onChange = { [weak statusItem] state in
+            statusItem?.renderKeepAwake(state)
         }
         statusItem.onToggleKeepAwake = { [weak self] in
-            self?.toggleKeepAwake()
+            self?.changeKeepAwake { try $0.toggle() }
+        }
+        statusItem.onKeepAwakeFor = { [weak self] duration in
+            self?.changeKeepAwake { try $0.turnOn(for: duration) }
+        }
+        statusItem.onTurnOffKeepAwake = { [weak self] in
+            self?.keepAwake.turnOff()
+        }
+        statusItem.onKeepAwakeDurationChange = { [preferences] duration in
+            preferences.keepAwakeDuration = duration
         }
         statusItem.onOpenPreferences = { [weak self] in
             self?.showPreferences()
         }
     }
 
-    /// Turns the Caffeine switch over, and calls off anything that was already
-    /// heading for a sleep.
+    /// Moves the Caffeine switch, and calls off anything that was already
+    /// heading for a sleep if it is now on — indefinitely or for a while.
     ///
     /// The assertion alone would very nearly do it — the wake watch asks what
     /// is holding sleep off and would find this one — but a countdown already
     /// running answers to nobody's assertions, and watching one tick down after
     /// ticking "Keep Awake" would be absurd.
-    private func toggleKeepAwake() {
+    private func changeKeepAwake(_ change: (KeepAwake) throws -> Void) {
         do {
-            try keepAwake.toggle()
+            try change(keepAwake)
         } catch {
             presentKeepAwakeFailure(error)
             return
@@ -230,6 +240,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func systemDidWake() {
+        // First, so a hold that ran out while the lid was shut is not still
+        // there when the watch asks what is holding sleep off.
+        keepAwake.checkExpiry()
         wakeWatcher.systemDidWake()
     }
 

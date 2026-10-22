@@ -32,7 +32,25 @@ final class StatusItemController: NSObject {
     private let cancelItem = NSMenuItem(title: "Cancel Sleep", action: nil, keyEquivalent: "")
     /// The opposite verb to everything else in here, so it sits with the other
     /// two rather than down among the reading matter.
+    ///
+    /// A submenu now that a hold can have a length. The item itself is ticked
+    /// while either kind is on and names the end of a timed one, so the state
+    /// reads without opening anything.
     private let keepAwakeItem = NSMenuItem(title: "Keep Awake", action: nil, keyEquivalent: "")
+    private let keepAwakeSubmenu = NSMenu()
+    /// The switch as it always was: first, and with the key it always had.
+    private let indefinitelyItem = NSMenuItem(title: "Indefinitely", action: nil, keyEquivalent: "")
+    /// "For 2 h 00 min", titled from the adjusters under it and following them
+    /// while the menu is open. Choosing it starts a hold that long from now,
+    /// which during a timed hold is how it gets more time.
+    private let timedItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let durationItem = NSMenuItem()
+    private let durationView: KeepAwakeDurationView
+    /// The rest is there only while something is held.
+    private let keepAwakeSeparator = NSMenuItem.separator()
+    private let timeLeftItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let turnOffItem = NSMenuItem(title: "Turn Off", action: nil, keyEquivalent: "")
+    private let keepAwakeFormatter = KeepAwakeFormatter()
     private let lastSleepItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let historyItem = NSMenuItem(title: "Sleep History", action: nil, keyEquivalent: "")
     private let historySubmenu = NSMenu()
@@ -41,10 +59,10 @@ final class StatusItemController: NSObject {
     /// without the other's news going stale; see `refresh()`.
     private var phase: SleepPhase = .idle
     private var watchRemaining: TimeInterval?
-    /// Whether the Mac is being held awake. Not a phase and not a watch — it
-    /// outlives both — so it rides alongside them and only ever changes the
-    /// icon and the idle tooltip.
-    private var isKeepingAwake = false
+    /// Whether the Mac is being held awake, and until when. Not a phase and not
+    /// a watch — it outlives both — so it rides alongside them and only ever
+    /// changes the icon, the idle tooltip and its own submenu.
+    private var keepAwakeState: KeepAwake.State = .off
 
     /// Decides whether the stillness readout is pulsing. Stateful across
     /// frames, and reset whenever the sequence leaves the stillness wait.
@@ -59,6 +77,12 @@ final class StatusItemController: NSObject {
     var onToggle: (() -> Void)?
     var onCancel: (() -> Void)?
     var onToggleKeepAwake: (() -> Void)?
+    /// A timed hold, of the length the menu is showing. Handed over with it, so
+    /// the hold can never be a different length from the item that started it.
+    var onKeepAwakeFor: ((KeepAwakeDuration) -> Void)?
+    var onTurnOffKeepAwake: (() -> Void)?
+    /// The adjusters moved. Kept, so the length is still there next time.
+    var onKeepAwakeDurationChange: ((KeepAwakeDuration) -> Void)?
     var onOpenPreferences: (() -> Void)?
 
     /// Whether starting a sleep currently takes a double click. Read when the
@@ -73,9 +97,16 @@ final class StatusItemController: NSObject {
     /// wiring order.
     private let requiresDoubleClick: () -> Bool
 
-    init(history: SleepHistory, requiresDoubleClick: @escaping () -> Bool) {
+    /// `keepAwakeDuration` is where the adjusters start; from then on they are
+    /// the record of it, and report each change through the callback.
+    init(
+        history: SleepHistory,
+        requiresDoubleClick: @escaping () -> Bool,
+        keepAwakeDuration: KeepAwakeDuration
+    ) {
         self.history = history
         self.requiresDoubleClick = requiresDoubleClick
+        self.durationView = KeepAwakeDurationView(duration: keepAwakeDuration)
         super.init()
         configureButton()
         buildMenu()
@@ -137,10 +168,7 @@ final class StatusItemController: NSObject {
         cancelItem.keyEquivalent = "c"
         cancelItem.isHidden = true
         menu.addItem(cancelItem)
-        keepAwakeItem.action = #selector(toggleKeepAwake)
-        // ⌘K, free for the same reason ⌘C was: nothing in a status menu is a
-        // system hotkey, and these are live only while the menu is open.
-        keepAwakeItem.keyEquivalent = Self.keepAwakeKey
+        buildKeepAwakeMenu()
         menu.addItem(keepAwakeItem)
         menu.addItem(.separator())
 
@@ -163,6 +191,63 @@ final class StatusItemController: NSObject {
         menu.items.forEach { item in
             if item.action != nil { item.target = self }
         }
+    }
+
+    private func buildKeepAwakeMenu() {
+        indefinitelyItem.action = #selector(toggleKeepAwake)
+        // ⌘K, free for the same reason ⌘C was: nothing in a status menu is a
+        // system hotkey, and these are live only while the menu is open. It
+        // went into the submenu with the item it always belonged to.
+        indefinitelyItem.keyEquivalent = Self.keepAwakeKey
+        timedItem.action = #selector(keepAwakeTimed)
+        timedItem.keyEquivalent = Self.keepAwakeTimedKey
+        durationItem.view = durationView
+        durationView.onChange = { [weak self] duration in
+            guard let self else { return }
+            self.timedItem.title = self.timedTitle(duration)
+            self.onKeepAwakeDurationChange?(duration)
+        }
+        turnOffItem.action = #selector(turnOffKeepAwake)
+
+        // By hand, because left to itself the menu disables every item without
+        // an action, and the adjusters' item has none — its buttons do the
+        // work, and a disabled item is no place to leave them.
+        keepAwakeSubmenu.autoenablesItems = false
+        timeLeftItem.isEnabled = false
+        for item in [indefinitelyItem, timedItem, durationItem,
+                     keepAwakeSeparator, timeLeftItem, turnOffItem] {
+            if item.action != nil { item.target = self }
+            keepAwakeSubmenu.addItem(item)
+        }
+        keepAwakeItem.submenu = keepAwakeSubmenu
+        refreshKeepAwake(now: Date())
+    }
+
+    private func timedTitle(_ duration: KeepAwakeDuration) -> String {
+        "For " + keepAwakeFormatter.duration(duration)
+    }
+
+    /// The Keep Awake item and its submenu, for the state they are in. Called
+    /// when the state changes and again just before the menu opens, since the
+    /// time left is only true at the moment it is read.
+    private func refreshKeepAwake(now: Date) {
+        let isOn = keepAwakeState != .off
+        keepAwakeItem.state = isOn ? .on : .off
+        indefinitelyItem.state = keepAwakeState == .indefinite ? .on : .off
+        timedItem.title = timedTitle(durationView.duration)
+        keepAwakeSeparator.isHidden = !isOn
+        turnOffItem.isHidden = !isOn
+
+        guard case let .until(end) = keepAwakeState else {
+            keepAwakeItem.title = "Keep Awake"
+            timedItem.state = .off
+            timeLeftItem.isHidden = true
+            return
+        }
+        keepAwakeItem.title = "Keep Awake until " + keepAwakeFormatter.endTime(end, now: now)
+        timedItem.state = .on
+        timeLeftItem.title = keepAwakeFormatter.timeLeft(until: end, now: now)
+        timeLeftItem.isHidden = false
     }
 
     /// Rebuilds the history section. Called just before the menu opens, so the
@@ -213,6 +298,7 @@ final class StatusItemController: NSObject {
 
         if isRightClick {
             refreshHistory()
+            refreshKeepAwake(now: Date())
             statusItem.menu = menu
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
@@ -237,6 +323,14 @@ final class StatusItemController: NSObject {
 
     @objc private func toggleKeepAwake() {
         onToggleKeepAwake?()
+    }
+
+    @objc private func keepAwakeTimed() {
+        onKeepAwakeFor?(durationView.duration)
+    }
+
+    @objc private func turnOffKeepAwake() {
+        onTurnOffKeepAwake?()
     }
 
     @objc private func openPreferences() {
@@ -369,11 +463,11 @@ final class StatusItemController: NSObject {
         )
     }
 
-    /// Reflects the keep-awake switch: a tick beside the menu item, a cup in
-    /// place of the moon, and a tooltip that says what the cup means.
-    func renderKeepAwake(_ on: Bool) {
-        isKeepingAwake = on
-        keepAwakeItem.state = on ? .on : .off
+    /// Reflects the keep-awake switch: ticks in the menu, a cup in place of the
+    /// moon, and a tooltip that says what the cup means and until when.
+    func renderKeepAwake(_ state: KeepAwake.State) {
+        keepAwakeState = state
+        refreshKeepAwake(now: Date())
         refresh()
     }
 
@@ -400,7 +494,7 @@ final class StatusItemController: NSObject {
         // The icon says which of the two things this app does is in force, and
         // it survives every phase: a sequence can run while the switch is on,
         // for the second it takes the arming to turn it off.
-        statusItem.button?.image = isKeepingAwake ? Self.awakeIcon : Self.icon
+        statusItem.button?.image = keepAwakeState != .off ? Self.awakeIcon : Self.icon
 
         // The pulse is measured across frames of one stillness wait. Anywhere
         // else the history is stale, and a wait that opened on the dim half of
@@ -438,6 +532,7 @@ final class StatusItemController: NSObject {
     private static let sleepKey = "s"
     private static let pauseKey = "p"
     private static let keepAwakeKey = "k"
+    private static let keepAwakeTimedKey = "t"
 
     /// The action item's verb and its key, always together: an item whose title
     /// changes with the phase but whose shortcut doesn't would be lying about
@@ -453,16 +548,30 @@ final class StatusItemController: NSObject {
         requiresDoubleClick() ? "double-click" : "click"
     }
 
+    /// What the cup means, when there is one. The end of a timed hold goes in
+    /// as a clock time, which stays true for as long as the tooltip is up; a
+    /// time left would be stale the minute after it was set.
+    private var idleTooltip: String {
+        switch keepAwakeState {
+        case .off:
+            return "Sleeppy — \(startGesture) to sleep"
+        case .indefinite:
+            return "Keep Awake is on — this Mac will not sleep on its own · "
+                + "\(startGesture) to sleep it now"
+        case let .until(end):
+            let endTime = keepAwakeFormatter.endTime(end, now: Date())
+            return "Keep Awake until \(endTime) — this Mac will not sleep on its own "
+                + "until then · \(startGesture) to sleep it now"
+        }
+    }
+
     private func apply(_ phase: SleepPhase) {
         guard let button = statusItem.button else { return }
 
         switch phase {
         case .idle:
             setTitle("")
-            button.toolTip = isKeepingAwake
-                ? "Keep Awake is on — this Mac will not sleep on its own · "
-                    + "\(startGesture) to sleep it now"
-                : "Sleeppy — \(startGesture) to sleep"
+            button.toolTip = idleTooltip
             setAction("Sleep Now", key: Self.sleepKey)
             cancelItem.isHidden = true
 

@@ -45,42 +45,130 @@ public enum KeepAwakeError: LocalizedError {
 /// is busy. So the switch is honoured in the app's own decisions as well as in
 /// the assertion: arming a sleep turns it off, rather than sleeping through
 /// something the user asked to stay awake for.
+///
+/// It can be on for a set length as well as indefinitely: the evening's film is
+/// two hours, and the switch left on after it is a Mac that never sleeps again.
+/// The end is a wall-clock moment rather than a span of uptime, because "until
+/// 18:30" is what the menu promises — a lid closed at five and opened at seven
+/// finds the hold already over, not with an hour and a half still to run.
 public final class KeepAwake {
     /// What this shows up as in `pmset -g assertions`, which is where somebody
     /// wondering why their Mac will not sleep is going to look.
     public static let assertionReason = "Sleeppy — Keep Awake"
 
-    private let prevention: SleepPreventing
-
-    public private(set) var isOn = false
-
-    /// Fired whenever the switch changes, and only then: the menu bar reflects
-    /// it, and a redundant off would flicker the icon.
-    public var onChange: ((Bool) -> Void)?
-
-    public init(prevention: SleepPreventing = IOPMSleepPreventer()) {
-        self.prevention = prevention
+    public enum State: Equatable {
+        case off
+        /// Until somebody turns it off: the switch as it always was.
+        case indefinite
+        /// Until this moment, and then off by itself.
+        case until(Date)
     }
 
+    private let prevention: SleepPreventing
+    private let now: () -> Date
+
+    /// Set for a timed hold only, at its end.
+    private var timer: Timer?
+
+    public private(set) var state: State = .off
+
+    public var isOn: Bool { state != .off }
+
+    /// Fired whenever the state changes, and only then: the menu bar reflects
+    /// it, and a redundant off would flicker the icon.
+    public var onChange: ((State) -> Void)?
+
+    public init(
+        prevention: SleepPreventing = IOPMSleepPreventer(),
+        // Wall clock, unlike the countdowns: see the type's comment.
+        now: @escaping () -> Date = { Date() }
+    ) {
+        self.prevention = prevention
+        self.now = now
+    }
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    /// On until turned off.
     public func turnOn() throws {
-        guard !isOn else { return }
-        // Before the flag moves, so a refusal leaves the switch reading off —
-        // which is what it is. A switch that says on while nothing is held is
-        // worse than one that would not go on.
-        try prevention.prevent(reason: Self.assertionReason)
-        isOn = true
-        onChange?(true)
+        try hold(.indefinite)
+    }
+
+    /// On for `duration` from now, replacing whatever end there was. Asked for
+    /// again while it runs, that is the way to give it more time.
+    public func turnOn(for duration: KeepAwakeDuration) throws {
+        try hold(.until(now().addingTimeInterval(duration.seconds)))
     }
 
     public func turnOff() {
         guard isOn else { return }
+        cancelTimer()
         prevention.allow()
-        isOn = false
-        onChange?(false)
+        state = .off
+        onChange?(.off)
     }
 
+    /// The Indefinitely item, which is a checkbox: off when that is what is on,
+    /// and indefinite from anything else — including a timed hold, which it
+    /// stretches rather than ends.
     public func toggle() throws {
-        if isOn { turnOff() } else { try turnOn() }
+        if state == .indefinite { turnOff() } else { try turnOn() }
+    }
+
+    /// Ends a timed hold whose end has passed, and otherwise sets the timer
+    /// again for what is left.
+    ///
+    /// Call when the machine wakes. A timer does not count time the machine
+    /// spent asleep, so one set for 18:30 before a lid closed at five would
+    /// otherwise go off well after half past six.
+    public func checkExpiry() {
+        guard case let .until(end) = state else { return }
+        if now() >= end {
+            turnOff()
+        } else {
+            scheduleExpiry(at: end)
+        }
+    }
+
+    private func hold(_ newState: State) throws {
+        guard newState != state else { return }
+        // Before the state moves, so a refusal leaves the switch reading off —
+        // which is what it is. A switch that says on while nothing is held is
+        // worse than one that would not go on.
+        //
+        // Only from off. Going from one kind of on to the other keeps the
+        // assertion it already has: letting go to take it again would leave a
+        // gap that the very idle sleep this is holding off could land in.
+        if !isOn {
+            try prevention.prevent(reason: Self.assertionReason)
+        }
+        state = newState
+        if case let .until(end) = newState {
+            scheduleExpiry(at: end)
+        } else {
+            cancelTimer()
+        }
+        onChange?(newState)
+    }
+
+    private func scheduleExpiry(at end: Date) {
+        cancelTimer()
+        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
+            self?.checkExpiry()
+        }
+        // A hold measured in hours can end a few seconds late for the sake of
+        // letting the system batch the wake-up with others.
+        timer.tolerance = 5
+        // .common so an open menu cannot hold the end back.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func cancelTimer() {
+        timer?.invalidate()
+        timer = nil
     }
 }
 

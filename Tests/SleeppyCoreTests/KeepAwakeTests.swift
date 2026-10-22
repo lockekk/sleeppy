@@ -6,17 +6,29 @@ import XCTest
 final class KeepAwakeTests: XCTestCase {
     private var prevention: FakePrevention!
     private var changes: [Bool] = []
+    private var states: [KeepAwake.State] = []
+    /// Years ahead of the real clock, so the expiry timer a timed hold sets
+    /// can never come due while the suite runs.
+    private var clock = Date(timeIntervalSince1970: 4_000_000_000)
 
     override func setUp() {
         super.setUp()
         prevention = FakePrevention()
         changes = []
+        states = []
     }
 
     private func makeSwitch() -> KeepAwake {
-        let keepAwake = KeepAwake(prevention: prevention)
-        keepAwake.onChange = { [unowned self] on in self.changes.append(on) }
+        let keepAwake = KeepAwake(prevention: prevention, now: { [unowned self] in self.clock })
+        keepAwake.onChange = { [unowned self] state in
+            self.changes.append(state != .off)
+            self.states.append(state)
+        }
         return keepAwake
+    }
+
+    private func advance(_ seconds: TimeInterval) {
+        clock = clock.addingTimeInterval(seconds)
     }
 
     func testOffUntilSomebodyAsks() {
@@ -93,6 +105,130 @@ final class KeepAwakeTests: XCTestCase {
         try keepAwake.turnOn()
 
         XCTAssertEqual(prevention.lastReason, "Sleeppy — Keep Awake")
+    }
+
+    // MARK: - For a set length
+
+    func testATimedHoldEndsAtItsEnd() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: .default)
+
+        XCTAssertEqual(keepAwake.state, .until(clock.addingTimeInterval(7_200)))
+        XCTAssertEqual(prevention.holds, 1)
+
+        advance(7_200)
+        keepAwake.checkExpiry()
+
+        XCTAssertFalse(keepAwake.isOn)
+        XCTAssertEqual(prevention.releases, 1)
+        XCTAssertEqual(changes, [true, false])
+    }
+
+    /// The timer is asked early whenever the machine wakes, so asking before
+    /// the end has to leave the hold exactly as it was.
+    func testATimedHoldIsLeftAloneBeforeItsEnd() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: .default)
+
+        advance(7_199)
+        keepAwake.checkExpiry()
+
+        XCTAssertTrue(keepAwake.isOn)
+        XCTAssertEqual(prevention.releases, 0)
+        XCTAssertEqual(changes, [true], "nothing changed, so nothing is published")
+    }
+
+    /// A lid closed for longer than the hold had left. The end is a moment on
+    /// the clock, so the first look after the wake finds it already passed.
+    func testAHoldThatEndedDuringASleepIsOverOnWaking() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: KeepAwakeDuration(minutes: 30))
+
+        advance(3 * 3_600)
+        keepAwake.checkExpiry()
+
+        XCTAssertFalse(keepAwake.isOn)
+    }
+
+    /// Asking again is how a running hold gets more time: the new length counts
+    /// from now, and the assertion it already has is kept rather than retaken.
+    func testAskingAgainRestartsTheLengthFromNow() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: .default)
+        advance(3_600)
+        try keepAwake.turnOn(for: .default)
+
+        XCTAssertEqual(keepAwake.state, .until(clock.addingTimeInterval(7_200)))
+        XCTAssertEqual(prevention.holds, 1)
+        XCTAssertEqual(prevention.releases, 0)
+
+        advance(3_600)
+        keepAwake.checkExpiry()
+        XCTAssertTrue(keepAwake.isOn, "an hour into the new two, not the end of the old")
+    }
+
+    /// Letting go to take the assertion again would leave a gap the idle sleep
+    /// it is holding off could fall into.
+    func testSwitchingBetweenKindsKeepsTheSameAssertion() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn()
+        try keepAwake.turnOn(for: .default)
+        try keepAwake.turnOn()
+
+        XCTAssertEqual(prevention.holds, 1)
+        XCTAssertEqual(prevention.releases, 0)
+        XCTAssertEqual(states, [.indefinite, .until(clock.addingTimeInterval(7_200)), .indefinite])
+    }
+
+    /// Indefinitely means indefinitely: a timed hold switched over must not
+    /// still end at the time it used to.
+    func testGoingIndefiniteForgetsTheEnd() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: .default)
+        try keepAwake.turnOn()
+
+        advance(3 * 3_600)
+        keepAwake.checkExpiry()
+
+        XCTAssertEqual(keepAwake.state, .indefinite)
+    }
+
+    /// The Indefinitely item is a checkbox for its own kind of hold. Ticking it
+    /// during a timed one stretches that hold; it does not end it.
+    func testTogglingDuringATimedHoldGoesIndefinite() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: .default)
+        try keepAwake.toggle()
+
+        XCTAssertEqual(keepAwake.state, .indefinite)
+        XCTAssertEqual(prevention.releases, 0)
+
+        try keepAwake.toggle()
+        XCTAssertFalse(keepAwake.isOn)
+    }
+
+    func testTurningOffEndsATimedHoldEarly() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: .default)
+        keepAwake.turnOff()
+
+        XCTAssertFalse(keepAwake.isOn)
+        XCTAssertEqual(prevention.releases, 1)
+
+        // The end it no longer has passes without a second release.
+        advance(7_200)
+        keepAwake.checkExpiry()
+        XCTAssertEqual(prevention.releases, 1)
+        XCTAssertEqual(changes, [true, false])
+    }
+
+    func testARefusedTimedHoldLeavesTheSwitchOff() {
+        prevention.refuse = true
+        let keepAwake = makeSwitch()
+
+        XCTAssertThrowsError(try keepAwake.turnOn(for: .default))
+        XCTAssertEqual(keepAwake.state, .off)
+        XCTAssertEqual(changes, [])
     }
 }
 

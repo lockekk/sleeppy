@@ -14,6 +14,7 @@ public final class Preferences {
         public static let protectRemoteSessions = "protectRemoteSessions"
         public static let doubleClickToSleep = "doubleClickToSleep"
         public static let sleepMethod = "sleepMethod"
+        public static let keepAwakeSeconds = "keepAwakeSeconds"
     }
 
     public static let countdownRange: ClosedRange<TimeInterval> = 0...60
@@ -39,6 +40,7 @@ public final class Preferences {
             Key.protectRemoteSessions: WakeWatcher.Config.default.protectsRemoteSessions,
             Key.doubleClickToSleep: false,
             Key.sleepMethod: SleepMethod.default.rawValue,
+            Key.keepAwakeSeconds: KeepAwakeDuration.default.seconds,
         ])
     }
 
@@ -116,6 +118,17 @@ public final class Preferences {
             return SleepMethod(rawValue: stored.lowercased()) ?? .default
         }
         set { defaults.set(newValue.rawValue, forKey: Key.sleepMethod) }
+    }
+
+    /// How long the menu's timed Keep Awake runs, as last set there. Not in the
+    /// Preferences window: it is adjusted where it is used.
+    ///
+    /// The length is remembered and the hold is not. A Mac kept awake across a
+    /// relaunch is the failure `KeepAwake` is off at launch to prevent, but the
+    /// two hours somebody always picks should not have to be set every time.
+    public var keepAwakeDuration: KeepAwakeDuration {
+        get { KeepAwakeDuration(seconds: defaults.double(forKey: Key.keepAwakeSeconds)) }
+        set { defaults.set(newValue.seconds, forKey: Key.keepAwakeSeconds) }
     }
 
     public var config: SleepCoordinator.Config {
