@@ -671,7 +671,7 @@ private final class FakeRemoteSessions: RemoteSessionDetecting {
 
     func activeRemoteSessions() -> [RemoteSession] { sessions }
 
-    func connect(from host: String = "100.73.115.106") {
+    func connect(from host: String = "100.101.102.103") {
         sessions = [RemoteSession(host: host)]
     }
 

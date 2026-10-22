@@ -84,7 +84,7 @@ public enum SleepError: LocalizedError {
 /// It is also the only route that survives the App Sandbox untouched.
 /// `application.sb` grants every sandboxed app `RootDomainUserClient`
 /// unconditionally, so this needs no entitlement beyond the sandbox itself, no
-/// consent prompt, and no subprocess. See `docs/APP_STORE.md`.
+/// consent prompt, and no subprocess.
 public struct PowerManagementSleeper: SystemSleeping {
     public init() {}
 
@@ -125,7 +125,7 @@ public struct PowerManagementSleeper: SystemSleeping {
 /// sandbox and the same console-user status, and makes the identical two IOKit
 /// calls. If the direct call fails, this fails for the same reason — and a
 /// sandboxed GUI app spawning a system binary is a thing App Review can take an
-/// interest in for its own sake. `docs/SHIPPING.md` §3.5.
+/// interest in for its own sake.
 #if !SLEEPPY_STORE
 public struct PMSetSleeper: SystemSleeping {
     private static let pmsetPath = "/usr/bin/pmset"

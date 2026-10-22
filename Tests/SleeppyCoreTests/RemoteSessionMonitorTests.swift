@@ -11,7 +11,7 @@ final class RemoteSessionMonitorTests: XCTestCase {
     // MARK: - Which logins count as remote
 
     func testALoginWithAHostIsRemote() {
-        XCTAssertTrue(Monitor.isRemote(host: "100.73.115.106"))
+        XCTAssertTrue(Monitor.isRemote(host: "100.101.102.103"))
         XCTAssertTrue(Monitor.isRemote(host: "laptop.local"))
         XCTAssertTrue(Monitor.isRemote(host: "2001:db8::1"))
     }

@@ -33,7 +33,7 @@ final class SleepMethodTests: XCTestCase {
     /// A store build has one route, and `auto` is it. The two rungs below were
     /// unreachable under the sandbox, so `auto` there is not a chain that never
     /// falls through — it is a single sleeper, with nothing compiled in behind
-    /// it. docs/SHIPPING.md §3.4 and §3.5.
+    /// it.
     func testAutoIsASingleRouteInAStoreBuild() {
         let sleeper = SleepMethod.auto.makeSleeper()
         #if SLEEPPY_STORE

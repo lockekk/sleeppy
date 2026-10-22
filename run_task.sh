@@ -9,13 +9,14 @@
 #
 #     outputs/Sleeppy_1.0.0_macos_universal.dmg
 #     outputs/Sleeppy_1.0.0_macos_universal.pkg
+#     outputs/release/v1.0.0/                          what a GitHub release carries
 #
-# Seven tasks: build it and run it here, build the artifacts that leave this
-# machine, install one of them properly, run the tests, and throw the scratch
-# away. Everything else that used to be a task was a one-liner wearing a number:
+# Eight tasks: build it and run it here, build the artifacts that leave this
+# machine, install one of them properly, build a release's files, run the
+# tests, and throw the scratch away. Everything else that used to be a task was
+# a one-liner wearing a number:
 #
 #     swift scripts/make_icon.swift .                  regenerate the icon
-#     less docs/VERIFYING.md                           the verification checklist
 #     tccutil reset AppleEvents com.lockekk.sleeppy    forget Automation consent
 #     defaults write com.lockekk.sleeppy sleepMethod iokit   force a sleep route
 #     build/Sleeppy.app/Contents/MacOS/Sleeppy probe   what the readers see
@@ -373,6 +374,146 @@ install_from_dmg() {
     open "$installed"
 }
 
+# ----------------------------------------------------------------- release ---
+#
+# The files a GitHub release carries, built from the tag rather than from this
+# checkout. The compiler writes source and object paths into the binary, so a
+# build here would carry this machine's folders to everyone who downloads it;
+# a worktree under /tmp carries nothing worth reading. Ad-hoc signed and not
+# notarized — the release notes tell users how to open it.
+#
+# Builds only. Publishing is `gh release create`, typed by hand: see BUILD.md.
+RELEASE_DIR="$OUTPUT_DIR/release"
+RELEASE_NOTES_TEMPLATE=".github/release-notes.md"
+
+# Everything that must be true of the app before it leaves, read off the bundle.
+check_release_app() {
+    local app="$1" exe="$1/Contents/MacOS/${APP_NAME}" problems=0
+    local leaks ids declared arch minos
+
+    leaks="$(grep -rlaF -e "$HOME" -e "$REPO_ROOT" -e "$(pwd -P)" -e "/Volumes/" "$app")"
+    if [ -n "$leaks" ]; then
+        env_bad "a path from this machine is in the app" "$(echo "$leaks" | head -n 3)"
+        problems=$((problems + 1))
+    else
+        env_ok "no paths from this machine"
+    fi
+
+    # Any name or team on a signing certificate in this keychain, without
+    # printing which: the output of this task is not the place to repeat it.
+    ids="$(security find-identity -v -p codesigning 2>/dev/null \
+        | sed -nE 's/.*"[^:]+: (.*) \(([A-Z0-9]{10})\)"$/\1\
+\2/p' | sort -u)"
+    if [ -n "$ids" ] && grep -rlaqF -f <(echo "$ids") "$app"; then
+        env_bad "a certificate name or team ID from this keychain is in the app"
+        problems=$((problems + 1))
+    else
+        env_ok "no certificate names or team IDs"
+    fi
+
+    if codesign -dv "$app" 2>&1 | grep -q '^Signature=adhoc$' \
+            && codesign --verify --deep --strict "$app" 2>/dev/null; then
+        env_ok "ad-hoc signature, valid"
+    else
+        env_bad "signature is not a valid ad-hoc one" "codesign -dv $app"
+        problems=$((problems + 1))
+    fi
+
+    # The declared minimum has to cover the most demanding slice, or the app
+    # installs on a Mac it then cannot start on.
+    declared="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+    for arch in arm64 x86_64; do
+        minos="$(otool -arch "$arch" -l "$exe" 2>/dev/null | awk '/minos/{print $2; exit}')"
+        if [ -z "$minos" ]; then
+            env_bad "no $arch slice" "the release is universal"
+            problems=$((problems + 1))
+        elif [ "$(printf '%s\n%s\n' "$declared" "$minos" | sort -V | tail -n 1)" != "$declared" ]; then
+            env_bad "$arch needs macOS $minos, Info.plist says $declared"
+            problems=$((problems + 1))
+        else
+            env_ok "$arch runs on macOS $minos (declared $declared)"
+        fi
+    done
+
+    [ "$problems" = "0" ]
+}
+
+build_release() {
+    local version tag ref out work app dmg staging status=0
+
+    version="${VERSION:-$(cat VERSION 2>/dev/null || echo 0.0.0)}"
+    tag="v$version"
+    ref="${REF:-$tag}"
+    out="$RELEASE_DIR/$tag"
+
+    if ! git rev-parse --verify --quiet "$ref^{commit}" >/dev/null; then
+        echo "No $ref to build from."
+        echo ""
+        echo "Tag the release first:  git tag -a $tag -m \"Sleeppy $version\""
+        echo "Or rehearse on HEAD:    REF=HEAD ./run_task.sh release"
+        return 1
+    fi
+    if [ "$(git show "$ref:VERSION" 2>/dev/null)" != "$version" ]; then
+        echo "VERSION at $ref is '$(git show "$ref:VERSION" 2>/dev/null)', not $version."
+        return 1
+    fi
+    if [ "$ref" != "$tag" ]; then
+        # Kept apart so a rehearsal can never be mistaken for the real files.
+        out="$RELEASE_DIR/rehearsal"
+        echo "REHEARSAL: building $ref, which is not $tag. Not for publishing."
+        echo "Uncommitted changes are not in it."
+    fi
+
+    echo "--- RELEASE FILES FOR $tag ---"
+    work="$(mktemp -d /tmp/sleeppy-release.XXXXXX)" || return 1
+    git worktree add --detach --quiet "$work" "$ref" || { rmdir "$work"; return 1; }
+
+    # Emptied rather than inherited: a stray export must not ship a stripped or
+    # sandboxed app under the public name.
+    ( cd "$work" && STORE= ENTITLEMENTS= VERSION="$version" ARCHS="arm64 x86_64" \
+        ./scripts/build_app.sh ) || status=1
+    app="$work/build/${APP_NAME}.app"
+
+    if [ "$status" = "0" ]; then
+        echo "--- CHECKING ---"
+        check_release_app "$app" || status=1
+    fi
+
+    if [ "$status" = "0" ]; then
+        dmg="${APP_NAME}_${version}_macos_universal.dmg"
+        rm -rf "$out" && mkdir -p "$out" || status=1
+        staging="$work/dmg"
+        mkdir -p "$staging"
+        ditto "$app" "$staging/${APP_NAME}.app"
+        ln -s /Applications "$staging/Applications"
+        hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$staging" \
+            -format UDZO -ov "$out/$dmg" || status=1
+    fi
+
+    if [ "$status" = "0" ]; then
+        ( cd "$out" && shasum -a 256 "$dmg" > SHA256SUMS.txt )
+        if [ -f "$work/$RELEASE_NOTES_TEMPLATE" ]; then
+            sed -e "s/{{VERSION}}/$version/g" -e "s/{{TAG}}/$tag/g" \
+                "$work/$RELEASE_NOTES_TEMPLATE" > "$out/release-notes.md"
+        else
+            echo "No $RELEASE_NOTES_TEMPLATE at $ref." >&2
+            status=1
+        fi
+    fi
+
+    git worktree remove --force "$work"
+    [ "$status" = "0" ] || { echo "Release files NOT built."; return 1; }
+
+    echo "==> $out/"
+    ls -1 "$out" | sed 's/^/    /'
+    [ "$ref" != "$tag" ] && return 0
+    echo ""
+    echo "Publish by hand, as a draft first (BUILD.md, Releasing):"
+    echo "    gh release create $tag $out/$dmg $out/SHA256SUMS.txt \\"
+    echo "        --title \"Sleeppy $version\" --notes-file $out/release-notes.md \\"
+    echo "        --generate-notes --draft"
+}
+
 # ---------------------------------------------------------------- dispatch ---
 
 process_input() {
@@ -441,6 +582,13 @@ process_input() {
             install_from_dmg || return 1
             ;;
 
+        # What a GitHub release carries, from the tag, in /tmp. REF=HEAD
+        # rehearses it. Uploading is not a task; BUILD.md has the command.
+        8|"release")
+            check_base || return 1
+            build_release || return 1
+            ;;
+
         3|"asc"|"mas"|"store"|"pkg")
             check_base || return 1
             check_signing_asc || return 1
@@ -504,9 +652,10 @@ while true; do
     echo "  5)  Clean"
     echo "  6)  DMG, store shape     (signed, for you — task 2 built like task 3)"
     echo "  7)  Install              (task 6's DMG into /Applications, and run it)"
+    echo "  8)  Release files        (ad-hoc DMG from the tag — you publish it)"
     echo "  q)  Quit"
     echo ""
-    read -p "Select a task (1-7 or q): " input
+    read -p "Select a task (1-8 or q): " input
 
     # A failed task leaves the menu up — you almost always want another go at
     # it. Only the quit task ends the loop.

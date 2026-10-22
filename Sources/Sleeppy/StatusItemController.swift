@@ -153,6 +153,10 @@ final class StatusItemController: NSObject {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Preferences…", action: #selector(openPreferences), keyEquivalent: ",")
         menu.addItem(withTitle: "About Sleeppy", action: #selector(about), keyEquivalent: "")
+        // Not in a store build: App Review refuses a link out to take money.
+        #if !SLEEPPY_STORE
+        menu.addItem(withTitle: "Support Sleeppy…", action: #selector(support), keyEquivalent: "")
+        #endif
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Sleeppy", action: #selector(quit), keyEquivalent: "q")
 
@@ -253,6 +257,12 @@ final class StatusItemController: NSObject {
         // what it replaced.
         NSApp.orderFrontStandardAboutPanel(options: [.version: ""])
     }
+
+    #if !SLEEPPY_STORE
+    @objc private func support() {
+        NSWorkspace.shared.open(URL(string: "https://ko-fi.com/lockekk")!)
+    }
+    #endif
 
     @objc private func quit() {
         NSApp.terminate(nil)

@@ -198,7 +198,7 @@ fi
 # could not reach either one, so nothing is lost; what is gained is a bundle
 # whose contents match what its Info.plist and entitlements claim — no compiled
 # Apple event under a plist with NSAppleEventsUsageDescription stripped, and no
-# sandboxed GUI app spawning /usr/bin/pmset. docs/SHIPPING.md §3.4, §3.5.
+# sandboxed GUI app spawning /usr/bin/pmset.
 echo "==> Building universal release"
 STORE=1 ARCHS="arm64 x86_64" "$REPO_ROOT/scripts/build_app.sh"
 

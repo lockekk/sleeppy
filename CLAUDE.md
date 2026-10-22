@@ -63,13 +63,15 @@ What to do instead:
 - **`Sleeppy sleep` without `--dry-run` really sleeps the Mac.** Never run it,
   and never suggest it to verify a change. It refuses while somebody is logged
   in remotely, but do not lean on that — check `probe` first and leave the live
-  path to a human, as `docs/VERIFYING.md` §6c says.
-- The behaviour that genuinely needs a Mac and a human is written down in
-  `docs/VERIFYING.md`. Add to that document rather than improvising a check.
+  path to a human.
+- Behaviour that genuinely needs a Mac and a human — a real sleep, a real wake,
+  launch at login across a reboot — is left to a human. Say what needs checking
+  and how, rather than improvising a check.
 - To find out whether a system reading survives the App Sandbox, sign a throwaway
   bundle with `Resources/SleeppyMAS.entitlements` and have it *read* and print.
-  Never have a probe call `IOPMSleepSystem` or run `pmset sleepnow`.
-  `docs/APP_STORE.md` records what that method has already established.
+  Never have a probe call `IOPMSleepSystem` or run `pmset sleepnow`. That
+  method has already shown the power-management connection, `CGEventSource`,
+  the wake reason and the power assertions all survive, and `utmpx` does not.
 
 Read-only inspection is always fine: `pmset -g`, `pmset -g assertions`, `who`,
 `ioreg`, `codesign -d`. Note that `pmset -g` is harmless and `pmset sleepnow`

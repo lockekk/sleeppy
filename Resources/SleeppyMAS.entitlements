@@ -8,7 +8,8 @@
     One key, and it is the one the store requires anyway. Sleeppy needs no
     exception to sleep the Mac from inside the sandbox: `IOPMSleepSystem` is
     reached through `RootDomainUserClient`, which `application.sb` grants every
-    sandboxed app unconditionally. The evidence is in docs/APP_STORE.md.
+    sandboxed app unconditionally. A build signed with this file alone slept
+    an Apple Silicon Mac that way on 2026-08-12, with no prompt.
 
     This file used to also carry `com.apple.security.automation.apple-events`
     and a `temporary-exception.apple-events` for `com.apple.systemevents`, on

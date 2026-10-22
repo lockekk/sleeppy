@@ -53,7 +53,7 @@ public struct SleepAssertion: Equatable {
     ///
     /// `sharingd` holds `PreventUserIdleSystemSleep` named `Handoff` while
     /// Continuity advertises itself — not work anybody asked for, and nothing
-    /// a sleep would interrupt. `docs/SHIPPING.md` saw it during development,
+    /// a sleep would interrupt. An earlier review saw it during development,
     /// called it real work, and guessed it mattered only on a Mac where it
     /// "sat on permanently". Both halves were wrong. It is not work, and it
     /// does not need to sit on permanently: 135 holds in this Mac's log, 116
@@ -102,8 +102,9 @@ public protocol SleepAssertionReading {
 /// assertion, so the check has to be made here or not at all.
 ///
 /// Same call `SystemRemoteSessionMonitor` already makes, and proven to survive
-/// the App Sandbox by the same measurement (`docs/APP_STORE.md`). No privilege,
-/// no subprocess.
+/// the App Sandbox by the same measurement: a bundle signed with
+/// `SleeppyMAS.entitlements` that reads it and prints. No privilege, no
+/// subprocess.
 public struct SystemSleepAssertionMonitor: SleepAssertionReading {
     public init() {}
 

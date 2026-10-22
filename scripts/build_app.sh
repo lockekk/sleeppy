@@ -37,7 +37,7 @@ APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 # bundle whose Info.plist declares no reason to send one is what automated
 # review looks for, and both rungs are unreachable under the sandbox anyway.
 # build_mas.sh sets this; a direct build keeps all three rungs so the fallbacks
-# remain available outside the store. docs/SHIPPING.md §3.4 and §3.5.
+# remain available outside the store.
 # Seeded with a harmless flag rather than left empty: this script runs under
 # `set -u`, where bash 3.2 — which is what macOS ships — treats "${empty[@]}"
 # as an unbound variable and exits.
@@ -73,6 +73,22 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$EXECUTABLE" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+
+# SwiftPM adds an rpath into the toolchain that built the binary, which names
+# wherever Xcode lives on this machine and exists on no other Mac. Nothing loads
+# through it — every Swift library is linked by its /usr/lib/swift path — so it
+# comes out before signing.
+while IFS= read -r rpath; do
+    echo "==> Dropping rpath $rpath"
+    if ! out="$(install_name_tool -delete_rpath "$rpath" "$APP_BUNDLE/Contents/MacOS/$APP_NAME" 2>&1)"; then
+        echo "$out" >&2
+        exit 1
+    fi
+done < <(otool -l "$APP_BUNDLE/Contents/MacOS/$APP_NAME" \
+    | awk '/cmd LC_RPATH/ { getline; getline; sub(/^ *path /, ""); sub(/ \(offset [0-9]+\)$/, "")
+                            if ($0 ~ /^\// && $0 !~ /^\/usr\/lib\//) print }' \
+    | sort -u)
+
 cp "$REPO_ROOT/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp "$REPO_ROOT/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"

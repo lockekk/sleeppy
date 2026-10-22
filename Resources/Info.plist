@@ -20,7 +20,7 @@
 	<string>APPL</string>
 	<!-- scripts/build_app.sh overwrites both version keys from VERSION. -->
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -31,7 +31,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 lockekk. All rights reserved.</string>
+	<string>Copyright © 2026 lockekk. Licensed under the GNU GPL v3.</string>
 	<!-- Shown in the consent prompt, and only ever reached by the Apple event
 	     sleep route: a pmset build never sends one and never asks. Required
 	     even so — without this key the request is refused before any prompt.

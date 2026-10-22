@@ -28,7 +28,7 @@ make clean
 The project is a plain SwiftPM package — no `.xcodeproj`, no dependencies.
 `swift build` and `swift test` work directly.
 
-`./run_task.sh` is the menu. Six tasks, because there are only six things
+`./run_task.sh` is the menu. Eight tasks, because there are only eight things
 worth a line:
 
 ```bash
@@ -38,17 +38,21 @@ worth a line:
 ./run_task.sh 4     # the test suite
 ./run_task.sh 5     # clean
 ./run_task.sh 6     # DMG of the store shape — task 2 built the way task 3 is
+./run_task.sh 7     # install task 6's DMG into /Applications and run it
+./run_task.sh 8     # a GitHub release's files, built from the tag (see Releasing)
 ```
 
-Names work too — `run`, `dmg`, `asc`, `test`, `clean`, `dmg-store` — and a named
-task exits with that task's own status, so they chain with `&&` and CI can call
-them.
+Names work too — `run`, `dmg`, `asc`, `test`, `clean`, `dmg-store`, `install`,
+`release` — and a named task exits with that task's own status, so they chain
+with `&&` and CI can call them.
 
-Tasks 2 and 3 move their artifact into `outputs/`, named with the version:
+Tasks 2, 3 and 6 move their artifact into `outputs/`, named with the version,
+and task 8 fills a folder per tag:
 
 ```
 outputs/Sleeppy_1.0.0_macos_universal.dmg
 outputs/Sleeppy_1.0.0_macos_universal.pkg
+outputs/release/v1.0.0/
 ```
 
 `outputs/` is deliberately not under `build/`, so clean can stay blunt without
@@ -77,7 +81,6 @@ one-liner wearing a menu number:
 
 ```bash
 swift scripts/make_icon.swift .                  # regenerate the icon
-less docs/VERIFYING.md                           # the verification checklist
 tccutil reset AppleEvents com.lockekk.sleeppy    # forget Automation consent
 build/Sleeppy.app/Contents/MacOS/Sleeppy probe   # what the readers see
 ```
@@ -88,7 +91,7 @@ build/Sleeppy.app/Contents/MacOS/Sleeppy probe   # what the readers see
 |---|---|
 | `Sources/SleeppyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
 | `Sources/Sleeppy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleeppyCoreTests/` | 165 tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, preference clamping, and command-line parsing. |
+| `Tests/SleeppyCoreTests/` | Tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, preference clamping, and command-line parsing. |
 | `scripts/` | Bundle assembly, signing/notarization, icon generation. |
 
 The split exists so the interesting part can be tested without a running
@@ -164,9 +167,9 @@ What to do instead:
   somebody is logged in remotely, but don't lean on that — check `probe` first
   and leave the live path to a human.
 
-[docs/VERIFYING.md](docs/VERIFYING.md) is the checklist for the behaviour that
-genuinely needs a Mac and a human: the sleep sequence, the wake watch, and the
-three sleep routes. Add to that document rather than improvising a check.
+Behaviour that genuinely needs a Mac and a human — a real sleep, a real wake,
+the three sleep routes, launch at login across a reboot — is checked by hand.
+Say what needs checking and how, rather than improvising a check.
 
 Read-only inspection is always fine: `pmset -g`, `pmset -g assertions`, `who`,
 `ioreg`, `codesign -d`. Note that `pmset -g` is harmless and `pmset sleepnow` is
@@ -198,10 +201,13 @@ It's read at launch, so quit and reopen Sleeppy after changing it.
 Sleeppy runs sandboxed with no exceptions at all — `IOPMSleepSystem` is reachable
 from inside the App Sandbox, which grants every app the `RootDomainUserClient`
 it needs. So the store build's entitlements file is a single key, there is no
-consent prompt, and nothing about how the app works has to change.
-[docs/APP_STORE.md](docs/APP_STORE.md) is the evidence, including what was
-measured on both sides of the sandbox and the one thing that doesn't survive it
-(the `utmpx` login database, which costs the remote-login alert its hostnames).
+consent prompt, and nothing about how the app works has to change. On
+2026-08-12 a build signed with `Resources/SleeppyMAS.entitlements` alone, its
+sleep method forced to `iokit`, slept an Apple Silicon Mac with no prompt. Every
+reader was measured on both sides of the sandbox too: the power-management
+connection, `CGEventSource`, the wake reason and the power assertions survive
+it, and the `utmpx` login database does not, which costs the remote-login alert
+its hostnames.
 
 Build one to see for yourself:
 
@@ -298,41 +304,102 @@ volume.
 
 ## Releasing
 
-Two paths produce a DMG and they are not interchangeable:
+A GitHub release is ad-hoc signed and not notarized, and task 8 builds it. The
+other DMGs have their own jobs:
 
-| | notarizes | sleep routes | good for |
-|---|---|---|---|
-| `./run_task.sh 2` | no | all three | machines you own |
-| `./run_task.sh 6` | no | IOKit only | you, to run what the store gets |
-| `make dmg` | yes, and staples | all three | anyone |
+| | signed | notarized | sleep routes | good for |
+|---|---|---|---|---|
+| `./run_task.sh 8` | ad-hoc | no | all three | GitHub releases |
+| `./run_task.sh 2` | Developer ID | no | all three | machines you own |
+| `./run_task.sh 6` | Developer ID | no | IOKit only | you, to run what the store gets |
+| `make dmg` | Developer ID | yes, and staples | all three | a notarized build of your own |
+
+### Cutting a release
+
+1. Bump `VERSION`, add the user-visible changes to `CHANGELOG.md`, commit.
+2. Tag the commit and push the tag, which `gh` needs to find on GitHub:
+
+   ```bash
+   git tag -a v1.0.0 -m "Sleeppy 1.0.0"
+   git push origin v1.0.0
+   ```
+
+3. Build the files:
+
+   ```bash
+   ./run_task.sh release
+   ```
+
+   It checks out the tag into a fresh worktree under `/tmp` and builds there,
+   universal and ad-hoc signed. The compiler writes source and object paths
+   into the binary, so a build in your own checkout would carry your folders to
+   everyone who downloads it. Then it refuses to go on if the app contains a
+   path from this machine, a name or team ID from any signing certificate in
+   the keychain, a signature that is not a valid ad-hoc one, or a slice that
+   needs a newer macOS than `Info.plist` declares. What it leaves in
+   `outputs/release/v1.0.0/`:
+
+   ```
+   Sleeppy_1.0.0_macos_universal.dmg
+   SHA256SUMS.txt
+   release-notes.md       # .github/release-notes.md with the version filled in
+   ```
+
+4. Publish it as a draft, read the draft on GitHub, then publish from there:
+
+   ```bash
+   gh release create v1.0.0 \
+       outputs/release/v1.0.0/Sleeppy_1.0.0_macos_universal.dmg \
+       outputs/release/v1.0.0/SHA256SUMS.txt \
+       --title "Sleeppy 1.0.0" --notes-file outputs/release/v1.0.0/release-notes.md \
+       --generate-notes --draft
+   ```
+
+   The notes open with the quarantine command and a which-file table, and
+   `--generate-notes` appends GitHub's list of changes below them.
+
+Not a task. The runner builds, and anything that publishes is typed on purpose.
+`REF=HEAD ./run_task.sh release` rehearses the whole build on the last commit
+into `outputs/release/rehearsal/`, which is never for publishing.
+
+### Checking a published release
+
+Download it the way a user would and check what arrived:
+
+```bash
+d=$(mktemp -d) && cd "$d" && gh release download v1.0.0
+shasum -a 256 -c SHA256SUMS.txt
+hdiutil attach -nobrowse -readonly -mountpoint /tmp/sleeppy-check Sleeppy_*.dmg
+codesign -dv /tmp/sleeppy-check/Sleeppy.app 2>&1 | grep Signature   # Signature=adhoc
+ditto /tmp/sleeppy-check/Sleeppy.app Sleeppy.app && hdiutil detach /tmp/sleeppy-check
+
+# What a browser download meets, and the README's way past it:
+xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" Sleeppy.app
+spctl --assess --type execute -vv Sleeppy.app      # rejected
+xattr -dr com.apple.quarantine Sleeppy.app
+codesign --verify --deep --strict Sleeppy.app && echo "opens after the xattr step"
+```
+
+### The runner's signed DMGs
 
 Task 6 exists because the `.pkg` cannot be launched here at all — an Apple
 Distribution signature is only valid through the store — so it is the only way
 to *use* the stripped build before Apple ships it. It carries the `_store`
 suffix in `outputs/` so the two DMGs never overwrite each other.
 
-Like task 2 it is signed but not notarized, because the runner builds rather
-than releases. Carried to another Mac that costs one right-click ▸ Open the
-first time, Gatekeeper having no notarization ticket to check. `STORE=1 make
-dmg` is the same shape through the release path, notarized and stapled the way
-`make dmg` always is.
+Tasks 2 and 6 are signed with Developer ID but not notarized, because
+notarization goes out to Apple and waits, and the runner builds rather than
+releases. Do not hand either one to anyone else: a Mac that downloads it says
+the app cannot be verified, and since macOS 15 the only way through is System
+Settings ▸ Privacy & Security ▸ Open Anyway. Copied without a quarantine flag
+(USB, `scp`) it opens quietly, which is exactly why it is useful for a second
+machine of your own.
 
-The runner's version skips notarization on purpose. `run_task.sh` is for
-building, running and installing while developing, and it gets invoked casually;
-notarization is a release step that goes out to Apple and waits, so it belongs to
-a command typed deliberately. the automatic environment check therefore does not look for
-notary credentials — no task it runs needs them.
+### A notarized build
 
-Do not hand the runner's DMG to anyone else. It is signed but not notarized, so
-a Mac that downloads it shows a dialog saying the app cannot be verified and may
-contain malware, and since macOS 15 the right-click ▸ Open shortcut is gone — the
-only way through is System Settings ▸ Privacy & Security ▸ Open Anyway. Copied
-without a quarantine flag (USB, `scp`) it opens quietly, which is exactly why it
-is useful for a second machine of your own and useless for distribution.
-
-Releasing properly needs an Apple Developer Program membership: a **Developer ID
-Application** certificate in the keychain, and a notarytool keychain profile
-created once with
+`make dmg` signs with Developer ID, notarizes and staples. It needs an Apple
+Developer Program membership: a **Developer ID Application** certificate in the
+keychain, and a notarytool keychain profile created once with
 
 ```bash
 xcrun notarytool store-credentials "sleeppy-notary" \
@@ -358,7 +425,6 @@ reports whether the profile exists before `make dmg` needs it.
 Then:
 
 ```bash
-# bump VERSION first
 make dmg     # → build/Sleeppy.dmg, signed, notarized and stapled
 ```
 
@@ -366,10 +432,9 @@ The script fails loudly rather than shipping a half-signed artifact: a
 notarization that comes back `Invalid` is an error even though `notarytool`
 exits 0 for it, and the closing success line only prints when notarization
 actually happened. `ALLOW_UNNOTARIZED=1` skips notarization for local testing —
-the result trips Gatekeeper on every Mac but the one that built it, so never
-distribute one.
+the result trips Gatekeeper on every Mac but the one that built it.
 
-Verify a build with:
+Verify one with:
 
 ```bash
 spctl -a -vv build/Sleeppy.app
@@ -379,10 +444,9 @@ spctl -a -vv build/Sleeppy.app
 ## Known gaps
 
 - Screen sharing is invisible to both the remote-login check and the input
-  monitor, so a screen-sharing session can still be slept on.
-- No sleep has been observed on real hardware by any route, including the one
-  that ships. What is proven is that its connection opens on both sides of the
-  sandbox.
+  monitor. The automatic path stands down for a session anyway, because the
+  screen sharing subsystem holds a sleep assertion, but a clicked sleep still
+  cuts it off without an alert.
 - `utmpx` reads as empty inside the sandbox, so a Mac App Store build detects
   remote logins through the power assertion alone and cannot name the host.
 - The wake-reason and remote-login strings macOS exposes are undocumented and

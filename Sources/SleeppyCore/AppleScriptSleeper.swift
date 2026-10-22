@@ -26,7 +26,7 @@ import Foundation
 /// it to the App Store means a binary that carries a compiled Apple event and
 /// the `NSAppleScript` symbols while its Info.plist declares no reason to send
 /// one. That combination is what automated review looks for, and there is
-/// nothing to lose by leaving it out. `docs/SHIPPING.md` §3.4.
+/// nothing to lose by leaving it out.
 #if !SLEEPPY_STORE
 public struct AppleScriptSleeper: SystemSleeping {
     private static let source = "tell application \"System Events\" to sleep"
