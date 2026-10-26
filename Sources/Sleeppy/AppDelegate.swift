@@ -11,8 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The other direction: holding the Mac awake rather than sleeping it. Off
     /// at every launch on purpose — a Mac that silently refuses to sleep after
     /// a restart, with nobody left to remember why, is the failure this app
-    /// exists to prevent.
-    private let keepAwake = KeepAwake()
+    /// exists to prevent. Whether it lets the screen go dark is remembered,
+    /// though: that is how somebody likes it held, not a hold.
+    private lazy var keepAwake = KeepAwake(
+        letsDisplaySleep: preferences.keepAwakeLetsDisplaySleep)
     private var preferencesWindow: PreferencesWindowController?
     /// Timing handed in by `Sleeppy sleep --countdown … --quiet …`, in force for
     /// one sequence only. Nil the rest of the time, which is every click.
@@ -24,7 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Read per call, so the tooltip is right on the first render of the
             // session and follows the setting from then on.
             requiresDoubleClick: { [preferences] in preferences.doubleClickToSleep },
-            keepAwakeDuration: preferences.keepAwakeDuration
+            keepAwakeDuration: preferences.keepAwakeDuration,
+            keepAwakeLetsDisplaySleep: keepAwake.letsDisplaySleep
         )
         driver = SleepDriver(
             configProvider: { [weak self] in
@@ -85,8 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.wakeWatcher.cancel()
             self?.driver.cancel()
         }
-        keepAwake.onChange = { [weak statusItem] state in
-            statusItem?.renderKeepAwake(state)
+        keepAwake.onChange = { [weak self] state in
+            guard let self else { return }
+            self.statusItem.renderKeepAwake(
+                state, letsDisplaySleep: self.keepAwake.letsDisplaySleep)
         }
         statusItem.onToggleKeepAwake = { [weak self] in
             self?.changeKeepAwake { try $0.toggle() }
@@ -96,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusItem.onTurnOffKeepAwake = { [weak self] in
             self?.keepAwake.turnOff()
+        }
+        statusItem.onToggleLetsDisplaySleep = { [weak self] in
+            self?.toggleLetsDisplaySleep()
         }
         statusItem.onKeepAwakeDurationChange = { [preferences] duration in
             preferences.keepAwakeDuration = duration
@@ -122,6 +130,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard keepAwake.isOn else { return }
         wakeWatcher.cancel()
         driver.cancel()
+    }
+
+    /// Let Display Turn Off, remembered once it has taken. Nothing to call off
+    /// here: it never turns the switch on, and a switch already on has called
+    /// everything off already.
+    private func toggleLetsDisplaySleep() {
+        let lets = !keepAwake.letsDisplaySleep
+        do {
+            try keepAwake.setLetsDisplaySleep(lets)
+        } catch {
+            // Only taking the display back can fail, and the Mac is still kept
+            // awake when it does, so "could not keep this Mac awake" would be
+            // wrong about the one thing that matters.
+            presentKeepAwakeFailure(error, message: "Sleeppy could not keep the display on.")
+            return
+        }
+        preferences.keepAwakeLetsDisplaySleep = lets
     }
 
     /// Carries out what a click meant.
@@ -311,10 +336,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Power management refusing an assertion has never been seen on this Mac,
     /// but a switch that silently does not switch is the kind of thing somebody
     /// finds out about when their Mac sleeps mid-presentation.
-    private func presentKeepAwakeFailure(_ error: Error) {
+    private func presentKeepAwakeFailure(
+        _ error: Error,
+        message: String = "Sleeppy could not keep this Mac awake."
+    ) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Sleeppy could not keep this Mac awake."
+        alert.messageText = message
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: "OK")
         NSApp.activate(ignoringOtherApps: true)

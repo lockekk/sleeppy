@@ -103,7 +103,9 @@ moving the cursor won't hold sleep off. Drags count as movement.
   it set the hours and minutes, up to a day, without closing the menu, and you
   can hold them down or scroll over them. The moon becomes a cup, and the Mac
   won't dim, lock or sleep on its own until the time is up or you choose
-  **Turn Off**.
+  **Turn Off**. Tick **Let Display Turn Off** for work that needs the Mac but
+  not the screen, like an overnight download: the screen dims, turns off and
+  locks as usual, and the Mac keeps running.
 - With **Keep awake during SSH sessions** on, which is the default, Sleeppy
   asks before a click would cut off somebody logged in from another machine.
 
@@ -158,8 +160,13 @@ else sleeps the Mac first, the watch ends there.
 <details>
 <summary>Keep Awake</summary>
 
-Keep Awake holds the same power assertion as `caffeinate -di`, so anything that
-lists what is keeping a Mac awake names Sleeppy.
+Keep Awake holds the same power assertions as `caffeinate -di`, or as
+`caffeinate -i` with **Let Display Turn Off** ticked, so anything that lists
+what is keeping a Mac awake names Sleeppy. With it ticked, the screen turns off
+after the time set in System Settings ▸ Lock Screen, so if that's Never, the
+screen stays on anyway, and so it does while another app keeps it on, such as
+a browser playing video. Every connected display turns off and on together.
+You can tick or untick it while Keep Awake is on.
 
 Clicking the moon to sleep turns it off first, and so does quitting. It is off
 every time Sleeppy launches, so a restart never leaves a Mac that refuses to
@@ -168,8 +175,8 @@ sleep with nobody remembering why.
 A timed Keep Awake ends at a time on the clock, which the menu and the tooltip
 show. If the Mac sleeps in the meantime, say with the lid closed, and wakes after
 that time, Keep Awake is already off. Choosing **For …** again while it runs
-starts the time over from now. Sleeppy remembers the length you set, not
-whether Keep Awake was on.
+starts the time over from now. Sleeppy remembers the length you set and
+whether the display may turn off, not whether Keep Awake was on.
 
 </details>
 

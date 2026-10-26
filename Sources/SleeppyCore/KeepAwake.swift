@@ -9,9 +9,13 @@ import IOKit.pwr_mgt
 /// assertion out would keep the machine running the tests awake, and one that
 /// failed partway would leave it that way.
 public protocol SleepPreventing {
-    /// Hold sleep off until `allow()`. Throws if power management refuses, and
-    /// then nothing is held.
-    func prevent(reason: String) throws
+    /// Hold idle sleep off until `allow()`, and the display's idle sleep with it
+    /// when `keepsDisplayOn`.
+    ///
+    /// Asked again while holding, only the display half moves: the machine is
+    /// never left unheld in between. Throws if power management refuses, and
+    /// then whatever was held before the call is all that is held.
+    func prevent(reason: String, keepsDisplayOn: Bool) throws
     /// Let go. Called on something holding nothing it does nothing, so it is
     /// safe on any path that is not sure.
     func allow()
@@ -39,6 +43,10 @@ public enum KeepAwakeError: LocalizedError {
 /// what people mean by "keep awake". `PreventUserIdleSystemSleep` is taken out
 /// beside it so that a display that goes dark for some other reason — a screen
 /// locked by hand, a lid — does not quietly take the machine down with it.
+///
+/// With `letsDisplaySleep` it holds only the second, and the reason it is there
+/// becomes the whole point: the screen goes dark on its own schedule and the
+/// Mac carries on under it.
 ///
 /// Neither holds a *forced* sleep off. `IOPMSleepSystem` goes straight past
 /// both, which is the whole reason this app can sleep a Mac that macOS thinks
@@ -74,16 +82,28 @@ public final class KeepAwake {
 
     public var isOn: Bool { state != .off }
 
-    /// Fired whenever the state changes, and only then: the menu bar reflects
-    /// it, and a redundant off would flicker the icon.
+    /// Whether the screen is left to its own idle timer while this is on:
+    /// `caffeinate -i` rather than `-di`. For the overnight download or render
+    /// that needs the machine and not the light — the screen dims, turns off
+    /// and locks as Lock Screen settings say, and nothing else stops.
+    ///
+    /// Not a part of `State`: it is how a hold is held, not whether or until
+    /// when, and it goes with both kinds. Kept while off, as the way the next
+    /// hold will be held.
+    public private(set) var letsDisplaySleep: Bool
+
+    /// Fired whenever the state or `letsDisplaySleep` changes, and only then:
+    /// the menu bar reflects both, and a redundant off would flicker the icon.
     public var onChange: ((State) -> Void)?
 
     public init(
         prevention: SleepPreventing = IOPMSleepPreventer(),
+        letsDisplaySleep: Bool = false,
         // Wall clock, unlike the countdowns: see the type's comment.
         now: @escaping () -> Date = { Date() }
     ) {
         self.prevention = prevention
+        self.letsDisplaySleep = letsDisplaySleep
         self.now = now
     }
 
@@ -117,6 +137,22 @@ public final class KeepAwake {
         if state == .indefinite { turnOff() } else { try turnOn() }
     }
 
+    /// Lets the screen go dark, or keeps it lit, from now on — straight away
+    /// if a hold is running. Only the display's assertion moves; the machine's
+    /// stays held throughout, so there is no gap for an idle sleep to land in.
+    ///
+    /// A refusal leaves both the setting and the hold as they were. The only
+    /// call that can be refused is taking the display assertion back, and the
+    /// Mac is still being kept awake when it is.
+    public func setLetsDisplaySleep(_ lets: Bool) throws {
+        guard lets != letsDisplaySleep else { return }
+        if isOn {
+            try prevention.prevent(reason: Self.assertionReason, keepsDisplayOn: !lets)
+        }
+        letsDisplaySleep = lets
+        onChange?(state)
+    }
+
     /// Ends a timed hold whose end has passed, and otherwise sets the timer
     /// again for what is left.
     ///
@@ -142,7 +178,8 @@ public final class KeepAwake {
         // assertion it already has: letting go to take it again would leave a
         // gap that the very idle sleep this is holding off could land in.
         if !isOn {
-            try prevention.prevent(reason: Self.assertionReason)
+            try prevention.prevent(reason: Self.assertionReason,
+                                   keepsDisplayOn: !letsDisplaySleep)
         }
         state = newState
         if case let .until(end) = newState {
@@ -172,19 +209,17 @@ public final class KeepAwake {
     }
 }
 
-/// The real thing: two assertions on `IOPMrootDomain`, held until released or
-/// until the process goes away.
+/// The real thing: assertions on `IOPMrootDomain`, held until released or until
+/// the process goes away.
 ///
 /// No privilege and no subprocess, like every other reading in here. `caffeinate
-/// -di` is the same pair of assertions in a command the app would have to keep a
-/// child process alive to use.
+/// -di` is the same pair of assertions, and `caffeinate -i` the system one on its
+/// own, in a command the app would have to keep a child process alive to use.
 public final class IOPMSleepPreventer: SleepPreventing {
-    private static let types = [
-        kIOPMAssertionTypePreventUserIdleDisplaySleep,
-        kIOPMAssertionTypePreventUserIdleSystemSleep,
-    ]
-
-    private var held: [IOPMAssertionID] = []
+    /// Held whenever anything is.
+    private var system: IOPMAssertionID?
+    /// Held beside it unless the display is being let sleep.
+    private var display: IOPMAssertionID?
 
     public init() {}
 
@@ -192,31 +227,50 @@ public final class IOPMSleepPreventer: SleepPreventing {
         allow()
     }
 
-    public func prevent(reason: String) throws {
-        guard held.isEmpty else { return }
-
-        var taken: [IOPMAssertionID] = []
-        for type in Self.types {
-            var id = IOPMAssertionID(0)
-            let result = IOPMAssertionCreateWithName(
-                type as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                reason as CFString,
-                &id
-            )
-            guard result == kIOReturnSuccess else {
-                // All or nothing: half the pair held is a machine whose screen
-                // stays lit while it sleeps under it, or the reverse.
-                taken.forEach { IOPMAssertionRelease($0) }
-                throw KeepAwakeError.refused(result)
-            }
-            taken.append(id)
+    public func prevent(reason: String, keepsDisplayOn: Bool) throws {
+        // The machine's first, so the display's is never held alone: a screen
+        // kept lit over a Mac allowed to sleep under it.
+        let tookSystem = system == nil
+        if tookSystem {
+            system = try Self.take(kIOPMAssertionTypePreventUserIdleSystemSleep, reason: reason)
         }
-        held = taken
+
+        if keepsDisplayOn, display == nil {
+            do {
+                display = try Self.take(kIOPMAssertionTypePreventUserIdleDisplaySleep,
+                                        reason: reason)
+            } catch {
+                // All or nothing for the call. A hold that was already running
+                // keeps what it had; one that was starting is let go, so the
+                // switch reads off rather than half on.
+                if tookSystem, let system {
+                    IOPMAssertionRelease(system)
+                    self.system = nil
+                }
+                throw error
+            }
+        } else if !keepsDisplayOn, let display {
+            IOPMAssertionRelease(display)
+            self.display = nil
+        }
     }
 
     public func allow() {
-        held.forEach { IOPMAssertionRelease($0) }
-        held = []
+        // The display's first, for the same reason it is taken second.
+        [display, system].compactMap { $0 }.forEach { IOPMAssertionRelease($0) }
+        display = nil
+        system = nil
+    }
+
+    private static func take(_ type: String, reason: String) throws -> IOPMAssertionID {
+        var id = IOPMAssertionID(0)
+        let result = IOPMAssertionCreateWithName(
+            type as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            reason as CFString,
+            &id
+        )
+        guard result == kIOReturnSuccess else { throw KeepAwakeError.refused(result) }
+        return id
     }
 }

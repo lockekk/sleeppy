@@ -15,6 +15,7 @@ public final class Preferences {
         public static let doubleClickToSleep = "doubleClickToSleep"
         public static let sleepMethod = "sleepMethod"
         public static let keepAwakeSeconds = "keepAwakeSeconds"
+        public static let keepAwakeLetsDisplaySleep = "keepAwakeLetsDisplaySleep"
     }
 
     public static let countdownRange: ClosedRange<TimeInterval> = 0...60
@@ -41,6 +42,7 @@ public final class Preferences {
             Key.doubleClickToSleep: false,
             Key.sleepMethod: SleepMethod.default.rawValue,
             Key.keepAwakeSeconds: KeepAwakeDuration.default.seconds,
+            Key.keepAwakeLetsDisplaySleep: false,
         ])
     }
 
@@ -129,6 +131,14 @@ public final class Preferences {
     public var keepAwakeDuration: KeepAwakeDuration {
         get { KeepAwakeDuration(seconds: defaults.double(forKey: Key.keepAwakeSeconds)) }
         set { defaults.set(newValue.seconds, forKey: Key.keepAwakeSeconds) }
+    }
+
+    /// Whether Keep Awake leaves the screen to its own idle timer. Off by
+    /// default, which is the switch as it always was; remembered for the same
+    /// reason the length is, and set in the same place.
+    public var keepAwakeLetsDisplaySleep: Bool {
+        get { defaults.bool(forKey: Key.keepAwakeLetsDisplaySleep) }
+        set { defaults.set(newValue, forKey: Key.keepAwakeLetsDisplaySleep) }
     }
 
     public var config: SleepCoordinator.Config {

@@ -18,8 +18,10 @@ final class KeepAwakeTests: XCTestCase {
         states = []
     }
 
-    private func makeSwitch() -> KeepAwake {
-        let keepAwake = KeepAwake(prevention: prevention, now: { [unowned self] in self.clock })
+    private func makeSwitch(letsDisplaySleep: Bool = false) -> KeepAwake {
+        let keepAwake = KeepAwake(prevention: prevention,
+                                  letsDisplaySleep: letsDisplaySleep,
+                                  now: { [unowned self] in self.clock })
         keepAwake.onChange = { [unowned self] state in
             self.changes.append(state != .off)
             self.states.append(state)
@@ -230,6 +232,89 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertEqual(keepAwake.state, .off)
         XCTAssertEqual(changes, [])
     }
+
+    // MARK: - Letting the display sleep
+
+    /// The switch as it always was, for everybody who never touches the new
+    /// item.
+    func testTheDisplayIsKeptOnUnlessAskedOtherwise() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn()
+
+        XCTAssertFalse(keepAwake.letsDisplaySleep)
+        XCTAssertEqual(prevention.displayRequests, [true])
+    }
+
+    func testLettingTheDisplaySleepHoldsOnlyTheMachine() throws {
+        let keepAwake = makeSwitch(letsDisplaySleep: true)
+        try keepAwake.turnOn()
+
+        XCTAssertEqual(prevention.displayRequests, [false])
+    }
+
+    /// Ticked and unticked during a hold, the display's half moves and the
+    /// machine's is never let go — and a timed hold keeps its end.
+    func testChangingItDuringAHoldNeverLetsGo() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn(for: .default)
+        let end = clock.addingTimeInterval(7_200)
+
+        try keepAwake.setLetsDisplaySleep(true)
+        try keepAwake.setLetsDisplaySleep(false)
+
+        XCTAssertEqual(prevention.displayRequests, [true, false, true])
+        XCTAssertEqual(prevention.releases, 0)
+        XCTAssertEqual(states, [.until(end), .until(end), .until(end)],
+                       "published each time, so the menu ticks")
+    }
+
+    /// While off it is only the setting for next time.
+    func testChangingItWhileOffHoldsNothing() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.setLetsDisplaySleep(true)
+
+        XCTAssertTrue(keepAwake.letsDisplaySleep)
+        XCTAssertEqual(prevention.holds, 0)
+        XCTAssertEqual(states, [.off], "published, so the menu ticks")
+
+        try keepAwake.turnOn()
+        XCTAssertEqual(prevention.displayRequests, [false])
+    }
+
+    /// Taking the display assertion back can be refused. The Mac is still kept
+    /// awake then, and the item must not claim a lit screen it cannot hold.
+    func testARefusedChangeLeavesEverythingAsItWas() throws {
+        let keepAwake = makeSwitch(letsDisplaySleep: true)
+        try keepAwake.turnOn()
+        prevention.refuse = true
+
+        XCTAssertThrowsError(try keepAwake.setLetsDisplaySleep(false))
+        XCTAssertTrue(keepAwake.letsDisplaySleep)
+        XCTAssertTrue(keepAwake.isOn)
+        XCTAssertEqual(prevention.releases, 0)
+        XCTAssertEqual(changes, [true], "nothing changed, so nothing is published")
+    }
+
+    func testSettingItToWhatItIsDoesNothing() throws {
+        let keepAwake = makeSwitch()
+        try keepAwake.turnOn()
+        try keepAwake.setLetsDisplaySleep(false)
+
+        XCTAssertEqual(prevention.holds, 1)
+        XCTAssertEqual(changes, [true])
+    }
+
+    /// Turn Off ends the hold, not the preference: the next hold is held the
+    /// same way.
+    func testItOutlivesTurningOff() throws {
+        let keepAwake = makeSwitch(letsDisplaySleep: true)
+        try keepAwake.turnOn()
+        keepAwake.turnOff()
+        try keepAwake.turnOn(for: .default)
+
+        XCTAssertTrue(keepAwake.letsDisplaySleep)
+        XCTAssertEqual(prevention.displayRequests, [false, false])
+    }
 }
 
 /// Power management saying yes, or saying no on request.
@@ -237,12 +322,15 @@ private final class FakePrevention: SleepPreventing {
     var holds = 0
     var releases = 0
     var lastReason: String?
+    /// What each granted call asked of the display, in order.
+    var displayRequests: [Bool] = []
     var refuse = false
 
-    func prevent(reason: String) throws {
+    func prevent(reason: String, keepsDisplayOn: Bool) throws {
         lastReason = reason
         if refuse { throw KeepAwakeError.refused(IOReturn(-536870212)) }
         holds += 1
+        displayRequests.append(keepsDisplayOn)
     }
 
     func allow() {

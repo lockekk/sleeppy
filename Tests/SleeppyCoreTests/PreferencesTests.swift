@@ -161,4 +161,11 @@ final class PreferencesTests: XCTestCase {
         defaults.set(Double.nan, forKey: Preferences.Key.keepAwakeSeconds)
         XCTAssertEqual(preferences.keepAwakeDuration, .default)
     }
+
+    func testKeepAwakeKeepsTheDisplayOnUntilToldOtherwise() {
+        XCTAssertFalse(preferences.keepAwakeLetsDisplaySleep)
+
+        preferences.keepAwakeLetsDisplaySleep = true
+        XCTAssertTrue(Preferences(defaults: defaults).keepAwakeLetsDisplaySleep)
+    }
 }

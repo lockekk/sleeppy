@@ -46,6 +46,12 @@ final class StatusItemController: NSObject {
     private let timedItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let durationItem = NSMenuItem()
     private let durationView: KeepAwakeDurationView
+    /// How either kind is held, not a third kind, so it is a checkbox beside
+    /// both. There whether or not anything is held: ticked while off, it is
+    /// how the next hold will go.
+    private let displaySeparator = NSMenuItem.separator()
+    private let letsDisplaySleepItem = NSMenuItem(
+        title: "Let Display Turn Off", action: nil, keyEquivalent: "")
     /// The rest is there only while something is held.
     private let keepAwakeSeparator = NSMenuItem.separator()
     private let timeLeftItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -63,6 +69,7 @@ final class StatusItemController: NSObject {
     /// a watch — it outlives both — so it rides alongside them and only ever
     /// changes the icon, the idle tooltip and its own submenu.
     private var keepAwakeState: KeepAwake.State = .off
+    private var keepAwakeLetsDisplaySleep: Bool
 
     /// Decides whether the stillness readout is pulsing. Stateful across
     /// frames, and reset whenever the sequence leaves the stillness wait.
@@ -81,6 +88,7 @@ final class StatusItemController: NSObject {
     /// the hold can never be a different length from the item that started it.
     var onKeepAwakeFor: ((KeepAwakeDuration) -> Void)?
     var onTurnOffKeepAwake: (() -> Void)?
+    var onToggleLetsDisplaySleep: (() -> Void)?
     /// The adjusters moved. Kept, so the length is still there next time.
     var onKeepAwakeDurationChange: ((KeepAwakeDuration) -> Void)?
     var onOpenPreferences: (() -> Void)?
@@ -99,14 +107,18 @@ final class StatusItemController: NSObject {
 
     /// `keepAwakeDuration` is where the adjusters start; from then on they are
     /// the record of it, and report each change through the callback.
+    /// `keepAwakeLetsDisplaySleep` is where the checkbox starts, and from then
+    /// on it follows `renderKeepAwake`.
     init(
         history: SleepHistory,
         requiresDoubleClick: @escaping () -> Bool,
-        keepAwakeDuration: KeepAwakeDuration
+        keepAwakeDuration: KeepAwakeDuration,
+        keepAwakeLetsDisplaySleep: Bool
     ) {
         self.history = history
         self.requiresDoubleClick = requiresDoubleClick
         self.durationView = KeepAwakeDurationView(duration: keepAwakeDuration)
+        self.keepAwakeLetsDisplaySleep = keepAwakeLetsDisplaySleep
         super.init()
         configureButton()
         buildMenu()
@@ -207,6 +219,7 @@ final class StatusItemController: NSObject {
             self.timedItem.title = self.timedTitle(duration)
             self.onKeepAwakeDurationChange?(duration)
         }
+        letsDisplaySleepItem.action = #selector(toggleLetsDisplaySleep)
         turnOffItem.action = #selector(turnOffKeepAwake)
 
         // By hand, because left to itself the menu disables every item without
@@ -215,6 +228,7 @@ final class StatusItemController: NSObject {
         keepAwakeSubmenu.autoenablesItems = false
         timeLeftItem.isEnabled = false
         for item in [indefinitelyItem, timedItem, durationItem,
+                     displaySeparator, letsDisplaySleepItem,
                      keepAwakeSeparator, timeLeftItem, turnOffItem] {
             if item.action != nil { item.target = self }
             keepAwakeSubmenu.addItem(item)
@@ -234,6 +248,7 @@ final class StatusItemController: NSObject {
         let isOn = keepAwakeState != .off
         keepAwakeItem.state = isOn ? .on : .off
         indefinitelyItem.state = keepAwakeState == .indefinite ? .on : .off
+        letsDisplaySleepItem.state = keepAwakeLetsDisplaySleep ? .on : .off
         timedItem.title = timedTitle(durationView.duration)
         keepAwakeSeparator.isHidden = !isOn
         turnOffItem.isHidden = !isOn
@@ -331,6 +346,10 @@ final class StatusItemController: NSObject {
 
     @objc private func turnOffKeepAwake() {
         onTurnOffKeepAwake?()
+    }
+
+    @objc private func toggleLetsDisplaySleep() {
+        onToggleLetsDisplaySleep?()
     }
 
     @objc private func openPreferences() {
@@ -464,9 +483,11 @@ final class StatusItemController: NSObject {
     }
 
     /// Reflects the keep-awake switch: ticks in the menu, a cup in place of the
-    /// moon, and a tooltip that says what the cup means and until when.
-    func renderKeepAwake(_ state: KeepAwake.State) {
+    /// moon, and a tooltip that says what the cup means, until when, and
+    /// whether the screen is being let go dark under it.
+    func renderKeepAwake(_ state: KeepAwake.State, letsDisplaySleep: Bool) {
         keepAwakeState = state
+        keepAwakeLetsDisplaySleep = letsDisplaySleep
         refreshKeepAwake(now: Date())
         refresh()
     }
@@ -556,13 +577,18 @@ final class StatusItemController: NSObject {
         case .off:
             return "Sleeppy — \(startGesture) to sleep"
         case .indefinite:
-            return "Keep Awake is on — this Mac will not sleep on its own · "
-                + "\(startGesture) to sleep it now"
+            return "Keep Awake is on — this Mac will not sleep on its own"
+                + "\(displayClause) · \(startGesture) to sleep it now"
         case let .until(end):
             let endTime = keepAwakeFormatter.endTime(end, now: Date())
             return "Keep Awake until \(endTime) — this Mac will not sleep on its own "
-                + "until then · \(startGesture) to sleep it now"
+                + "until then\(displayClause) · \(startGesture) to sleep it now"
         }
+    }
+
+    /// A dark screen over a cup would otherwise read as the switch not working.
+    private var displayClause: String {
+        keepAwakeLetsDisplaySleep ? ", though its display can turn off" : ""
     }
 
     private func apply(_ phase: SleepPhase) {
