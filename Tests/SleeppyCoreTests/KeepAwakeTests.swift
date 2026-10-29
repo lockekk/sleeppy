@@ -304,7 +304,7 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertEqual(changes, [true])
     }
 
-    /// Turn Off ends the hold, not the preference: the next hold is held the
+    /// Cancel Awake ends the hold, not the preference: the next hold is held the
     /// same way.
     func testItOutlivesTurningOff() throws {
         let keepAwake = makeSwitch(letsDisplaySleep: true)

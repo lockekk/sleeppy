@@ -51,11 +51,11 @@ final class StatusItemController: NSObject {
     /// how the next hold will go.
     private let displaySeparator = NSMenuItem.separator()
     private let letsDisplaySleepItem = NSMenuItem(
-        title: "Let Display Turn Off", action: nil, keyEquivalent: "")
+        title: "Allow Display Auto Off", action: nil, keyEquivalent: "")
     /// The rest is there only while something is held.
     private let keepAwakeSeparator = NSMenuItem.separator()
     private let timeLeftItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let turnOffItem = NSMenuItem(title: "Turn Off", action: nil, keyEquivalent: "")
+    private let turnOffItem = NSMenuItem(title: "Cancel Awake", action: nil, keyEquivalent: "")
     private let keepAwakeFormatter = KeepAwakeFormatter()
     private let lastSleepItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let historyItem = NSMenuItem(title: "Sleep History", action: nil, keyEquivalent: "")

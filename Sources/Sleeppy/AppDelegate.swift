@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         driver.cancel()
     }
 
-    /// Let Display Turn Off, remembered once it has taken. Nothing to call off
+    /// Allow Display Auto Off, remembered once it has taken. Nothing to call off
     /// here: it never turns the switch on, and a switch already on has called
     /// everything off already.
     private func toggleLetsDisplaySleep() {
