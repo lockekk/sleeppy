@@ -8,9 +8,11 @@ final class ClickPolicyTests: XCTestCase {
     private func action(
         _ phase: SleepPhase,
         _ clickCount: Int,
-        doubleClick: Bool = false
+        doubleClick: Bool = false,
+        keepingAwake: Bool = false
     ) -> ClickAction {
-        ClickPolicy.action(phase: phase, clickCount: clickCount, requiresDoubleClick: doubleClick)
+        ClickPolicy.action(phase: phase, clickCount: clickCount,
+                           requiresDoubleClick: doubleClick, keepingAwake: keepingAwake)
     }
 
     // MARK: - Off, which is the default
@@ -69,6 +71,37 @@ final class ClickPolicyTests: XCTestCase {
     func testATripleClickAddsNothing() {
         XCTAssertEqual(action(.counting(remaining: 3), 3, doubleClick: true), .ignore)
         XCTAssertEqual(action(.counting(remaining: 3), 3), .ignore)
+    }
+
+    // MARK: - Keep Awake
+
+    /// A click on the cup lets go of Keep Awake and stops there. Sleeping is
+    /// the next click's job, on the moon.
+    func testAClickOnTheCupCancelsKeepAwakeAndNothingMore() {
+        XCTAssertEqual(action(.idle, 1, keepingAwake: true), .cancelKeepAwake)
+        XCTAssertEqual(action(.idle, 1), .arm)
+    }
+
+    /// A double click on the cup must not cancel and then sleep: the second
+    /// click reaches the moon as a count of 2, which starts nothing.
+    func testADoubleClickOnTheCupDoesNotGoOnToSleep() {
+        XCTAssertEqual(action(.idle, 1, keepingAwake: true), .cancelKeepAwake)
+        XCTAssertEqual(action(.idle, 2), .ignore)
+    }
+
+    /// With the setting on, cancelling takes the double click a sleep does,
+    /// and the sleep after it takes another.
+    func testWithTheSettingOnCancellingTakesTheSameDoubleClick() {
+        XCTAssertEqual(action(.idle, 1, doubleClick: true, keepingAwake: true), .ignore)
+        XCTAssertEqual(action(.idle, 2, doubleClick: true, keepingAwake: true), .cancelKeepAwake)
+        XCTAssertEqual(action(.idle, 3, doubleClick: true), .ignore)
+    }
+
+    /// Only an idle item reads differently over the cup. A sequence already
+    /// under way, as one the command line starts can be, pauses as ever.
+    func testASequenceUnderWayIgnoresKeepAwake() {
+        XCTAssertEqual(action(.counting(remaining: 3), 1, keepingAwake: true), .pause)
+        XCTAssertEqual(action(.paused(remaining: 3), 1, keepingAwake: true), .resume)
     }
 
     // MARK: - Both

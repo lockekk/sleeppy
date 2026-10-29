@@ -5,6 +5,9 @@ public enum ClickAction: Equatable {
     case arm
     case pause
     case resume
+    /// Lets go of Keep Awake and stops there. The cup goes back to being the
+    /// moon, and sleeping the Mac is the next click's business.
+    case cancelKeepAwake
     /// The gesture means nothing where it landed: the first click of a double
     /// click when a double click is what starts a sleep, or the second click of
     /// one when a single click already did.
@@ -22,10 +25,13 @@ public enum ClickPolicy {
     ///   - clickCount: `NSEvent.clickCount` — 1 for the first click of a
     ///     gesture, 2 for the second, and up from there.
     ///   - requiresDoubleClick: the user's "Double-click to sleep" setting.
+    ///   - keepingAwake: whether Keep Awake is on, which is whether the item is
+    ///     showing the cup.
     public static func action(
         phase: SleepPhase,
         clickCount: Int,
-        requiresDoubleClick: Bool
+        requiresDoubleClick: Bool,
+        keepingAwake: Bool
     ) -> ClickAction {
         // Starting a sleep is the only thing the setting governs, and the only
         // thing a slip of the finger has any business being unable to do.
@@ -33,6 +39,15 @@ public enum ClickPolicy {
 
         switch phase {
         case .idle:
+            // A click on the cup used to go straight past it to a sleep, which
+            // read as the click ignoring what the item was showing. It lets go
+            // of Keep Awake instead, and a sleep is one more click on the moon.
+            //
+            // It takes the same gesture a sleep does, so the second click of a
+            // double click can never be the sleep: with the setting off it
+            // reaches the moon as a count of 2, which starts nothing, and with
+            // it on the first click does nothing and the second cancels.
+            if keepingAwake { return starts ? .cancelKeepAwake : .ignore }
             return starts ? .arm : .ignore
 
         case .paused:

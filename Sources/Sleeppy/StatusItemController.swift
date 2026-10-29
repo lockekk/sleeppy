@@ -76,8 +76,8 @@ final class StatusItemController: NSObject {
     private var blink = SettlingBlink()
 
     /// A left click, with `NSEvent.clickCount` — what it means depends on the
-    /// phase and on the double-click setting, which is `ClickPolicy`'s business
-    /// rather than this one's.
+    /// phase, the double-click setting and whether Keep Awake is on, which is
+    /// `ClickPolicy`'s business rather than this one's.
     var onClick: ((Int) -> Void)?
     /// The menu's own item. A menu selection names its action and is deliberate
     /// in a way a stray click is not, so it never asks for a second click.
@@ -563,8 +563,9 @@ final class StatusItemController: NSObject {
         actionItem.keyEquivalent = key
     }
 
-    /// Names the gesture that starts or continues a sleep, so the tooltips ask
-    /// for the one that will actually work.
+    /// Names the gesture that starts or continues a sleep, or over the cup
+    /// cancels Keep Awake, so the tooltips ask for the one that will actually
+    /// work.
     private var startGesture: String {
         requiresDoubleClick() ? "double-click" : "click"
     }
@@ -578,11 +579,11 @@ final class StatusItemController: NSObject {
             return "Sleeppy — \(startGesture) to sleep"
         case .indefinite:
             return "Keep Awake is on — this Mac will not sleep on its own"
-                + "\(displayClause) · \(startGesture) to sleep it now"
+                + "\(displayClause) · \(startGesture) to cancel it"
         case let .until(end):
             let endTime = keepAwakeFormatter.endTime(end, now: Date())
             return "Keep Awake until \(endTime) — this Mac will not sleep on its own "
-                + "until then\(displayClause) · \(startGesture) to sleep it now"
+                + "until then\(displayClause) · \(startGesture) to cancel it"
         }
     }
 

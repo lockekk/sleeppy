@@ -102,8 +102,8 @@ moving the cursor won't hold sleep off. Drags count as movement.
   or **For 2 h 00 min** to stop after a set time. The + and − buttons under
   it set the hours and minutes, up to a day, without closing the menu, and you
   can hold them down or scroll over them. The moon becomes a cup, and the Mac
-  won't dim, lock or sleep on its own until the time is up or you choose
-  **Cancel Awake**. Tick **Allow Display Auto Off** for work that needs the Mac
+  won't dim, lock or sleep on its own until the time is up, you click the cup,
+  or you choose **Cancel Awake**. Tick **Allow Display Auto Off** for work that needs the Mac
   but not the screen, like an overnight download: the screen dims, turns off
   and locks as usual, and the Mac keeps running.
 - With **Keep awake during SSH sessions** on, which is the default, Sleeppy
@@ -168,7 +168,9 @@ screen stays on anyway, and so it does while another app keeps it on, such as
 a browser playing video. Every connected display turns off and on together.
 You can tick or untick it while Keep Awake is on.
 
-Clicking the moon to sleep turns it off first, and so does quitting. It is off
+Clicking the cup only turns it off and puts the moon back, so sleeping the Mac
+takes a second click. **Sleep Now** in the menu turns it off and sleeps in one
+go, and quitting turns it off too. It is off
 every time Sleeppy launches, so a restart never leaves a Mac that refuses to
 sleep with nobody remembering why.
 

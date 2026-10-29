@@ -74,15 +74,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 clickCount: clickCount,
                 // Read per click rather than held, so the setting takes effect
                 // the moment it is ticked.
-                requiresDoubleClick: self.preferences.doubleClickToSleep
+                requiresDoubleClick: self.preferences.doubleClickToSleep,
+                keepingAwake: self.keepAwake.isOn
             ))
         }
         statusItem.onToggle = { [weak self] in
             guard let self else { return }
             // The menu item says what it does and takes a deliberate selection
             // to reach, so it acts on one activation whatever the setting is.
+            // Over the cup it still says Sleep Now and means it: Keep Awake is
+            // let go on the way, as it is for any sleep `perform` arms.
             self.perform(ClickPolicy.action(
-                phase: self.driver.phase, clickCount: 1, requiresDoubleClick: false))
+                phase: self.driver.phase, clickCount: 1, requiresDoubleClick: false,
+                keepingAwake: false))
         }
         statusItem.onCancel = { [weak self] in
             self?.wakeWatcher.cancel()
@@ -166,6 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch action {
         case .ignore:
             break
+        case .cancelKeepAwake:
+            keepAwake.turnOff()
         case .arm:
             // Only an arming click is worth asking about. Pausing or resuming a
             // sequence already under way disconnects nobody, and a prompt on
