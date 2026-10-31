@@ -17,35 +17,15 @@ final class SleepDriverTests: XCTestCase {
         sleeper = RecordingSleeper()
     }
 
-    private func makeDriver(history: SleepHistory? = nil) -> SleepDriver {
+    private func makeDriver() -> SleepDriver {
         SleepDriver(
             configProvider: { [unowned self] in self.config },
             mouse: mouse,
             sleeper: sleeper,
             scheduler: ImmediateScheduler(),
-            history: history,
             tickInterval: 0.1,
-            now: { [unowned self] in self.clock },
-            // Wall clock tracks the fake monotonic clock so recorded dates are
-            // predictable.
-            date: { [unowned self] in Date(timeIntervalSince1970: self.clock) }
+            now: { [unowned self] in self.clock }
         )
-    }
-
-    private func makeHistory() -> SleepHistory {
-        let suite = "sleeppy.driver.tests.\(UUID().uuidString)"
-        historySuites.append(suite)
-        return SleepHistory(defaults: UserDefaults(suiteName: suite)!)
-    }
-
-    private var historySuites: [String] = []
-
-    override func tearDown() {
-        for suite in historySuites {
-            UserDefaults().removePersistentDomain(forName: suite)
-        }
-        historySuites = []
-        super.tearDown()
     }
 
     func testSleepsOnceAfterCountdownAndQuietWindow() {
@@ -164,6 +144,22 @@ final class SleepDriverTests: XCTestCase {
         XCTAssertEqual(driver.phase, .idle)
     }
 
+    func testPicksUpPreferenceChangesOnTheNextArm() {
+        let driver = makeDriver()
+        mouse.secondsSinceMoved = 60
+
+        config = SleepCoordinator.Config(countdown: 20, quiet: 3)
+        driver.arm()
+        XCTAssertEqual(driver.phase, .counting(remaining: 20))
+
+        clock += 19
+        driver.tick()
+        XCTAssertEqual(sleeper.callCount, 0)
+        clock += 1
+        driver.tick()
+        XCTAssertEqual(sleeper.callCount, 1)
+    }
+
     // MARK: - Pause and resume
 
     /// Click, click, click: start, hold, continue.
@@ -231,114 +227,8 @@ final class SleepDriverTests: XCTestCase {
         XCTAssertEqual(sleeper.callCount, 1)
     }
 
-    /// Time spent paused is not time the sleep took, so it must not inflate the
-    /// number the history menu reports.
-    func testPausedTimeIsLeftOutOfTheRecordedDuration() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 60
-        driver.arm()
-
-        clock = 102
-        driver.tick()
-        driver.pause()
-        // Held for a minute.
-        clock = 162
-        driver.resume()
-        // Three seconds of countdown left.
-        clock = 165
-        driver.tick()
-
-        XCTAssertEqual(sleeper.callCount, 1)
-        let record = try! XCTUnwrap(history.last)
-        XCTAssertEqual(record.total, 5, accuracy: 0.001, "5s of countdown, not 65s of wall clock")
-        XCTAssertEqual(record.settling, 0)
-    }
-
-    /// The whole reason the route is carried back through the completion: a
-    /// record has to say which rung slept the Mac, not which setting was
-    /// configured. `auto` is the case where those differ.
-    func testTheRecordKeepsTheRouteThatActuallySlept() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-        sleeper.result = .success(.pmset)
-
-        mouse.secondsSinceMoved = 60
-        driver.arm()
-        clock = 105
-        driver.tick()
-
-        XCTAssertEqual(history.last?.route, .pmset)
-    }
-
-    /// A record that predates the route being tracked still has to load. Its
-    /// route reads as nil — "not recorded" — rather than defaulting to a route
-    /// it may never have taken.
-    func testAnOlderRecordWithNoRouteStillDecodes() throws {
-        let json = Data("""
-        [{"date":808205900.989331,"total":10.0,"settling":0,"restarts":0}]
-        """.utf8)
-
-        let records = try JSONDecoder().decode([SleepRecord].self, from: json)
-
-        XCTAssertEqual(records.count, 1)
-        XCTAssertNil(records[0].route)
-        XCTAssertEqual(records[0].total, 10, accuracy: 0.001)
-    }
-
-    func testSettlingTimeExcludesAPauseTakenDuringIt() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 0
-        driver.arm()
-        clock = 105
-        driver.tick()
-
-        // One second of settling, then a long hold, then one more second.
-        clock = 106
-        mouse.secondsSinceMoved = 1
-        driver.tick()
-        driver.pause()
-        clock = 306
-        driver.resume()
-        clock = 308
-        mouse.secondsSinceMoved = 2
-        driver.tick()
-
-        let record = try! XCTUnwrap(history.last)
-        XCTAssertEqual(record.settling, 3, accuracy: 0.001, "1s before the hold, 2s after it")
-        XCTAssertEqual(record.total, 8, accuracy: 0.001)
-    }
-
-    /// Resuming reports the full quiet window again. That is a resume, not a
-    /// twitch, and counting it as a restart would libel the mouse.
-    func testResumingIsNotCountedAsAMouseRestart() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 0
-        driver.arm()
-        clock = 105
-        driver.tick()
-        clock = 106
-        mouse.secondsSinceMoved = 1
-        driver.tick()
-
-        driver.pause()
-        clock = 200
-        driver.resume()
-        clock = 202
-        mouse.secondsSinceMoved = 2
-        driver.tick()
-
-        XCTAssertEqual(history.last?.restarts, 0)
-    }
-
     func testCancelWhilePausedEndsTheSequence() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
+        let driver = makeDriver()
         mouse.secondsSinceMoved = 60
         driver.arm()
 
@@ -351,7 +241,6 @@ final class SleepDriverTests: XCTestCase {
         clock += 600
         driver.tick()
         XCTAssertEqual(sleeper.callCount, 0)
-        XCTAssertTrue(history.records.isEmpty)
     }
 
     func testPublishesPauseAndResume() {
@@ -368,156 +257,6 @@ final class SleepDriverTests: XCTestCase {
         clock += 10
         driver.resume()
         XCTAssertEqual(phases.last, .counting(remaining: 3))
-    }
-
-    // MARK: - History
-
-    func testRecordsTotalAndSettlingTimeForASleepThatHadToWait() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 0
-        driver.arm()
-
-        // Countdown ends at 105 with the mouse still moving.
-        clock = 105
-        driver.tick()
-        // Two more seconds of stillness before it sleeps at 107.
-        clock = 107
-        mouse.secondsSinceMoved = 2
-        driver.tick()
-
-        XCTAssertEqual(history.records.count, 1)
-        let record = try! XCTUnwrap(history.last)
-        XCTAssertEqual(record.total, 7, accuracy: 0.001, "5s countdown + 2s settling")
-        XCTAssertEqual(record.settling, 2, accuracy: 0.001)
-        XCTAssertEqual(record.restarts, 0)
-    }
-
-    func testRecordsZeroSettlingWhenTheMouseWasAlreadyStill() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 60
-        driver.arm()
-        clock = 105
-        driver.tick()
-
-        let record = try! XCTUnwrap(history.last)
-        XCTAssertEqual(record.total, 5, accuracy: 0.001)
-        XCTAssertEqual(record.settling, 0)
-    }
-
-    /// The count is what makes the log interesting: it says how many times a
-    /// twitch cost you the whole stillness window.
-    func testCountsEveryRestartOfTheQuietWindow() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 0
-        driver.arm()
-        clock = 105
-        driver.tick()
-
-        // Two twitches, each resetting the window, then a clean run to sleep.
-        for _ in 0..<2 {
-            clock += 1
-            mouse.secondsSinceMoved = 1
-            driver.tick()
-            clock += 0.1
-            mouse.secondsSinceMoved = 0
-            driver.tick()
-        }
-        clock += 2
-        mouse.secondsSinceMoved = 2
-        driver.tick()
-
-        XCTAssertEqual(history.last?.restarts, 2)
-    }
-
-    func testFailedSleepIsNotRecorded() {
-        let history = makeHistory()
-        sleeper.result = .failure(SleepError.powerManagementFailed(code: kIOReturnError))
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 60
-        driver.arm()
-        clock = 105
-        driver.tick()
-
-        XCTAssertTrue(history.records.isEmpty, "a sleep that never happened is not history")
-    }
-
-    func testCancelledSequenceIsNotRecorded() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 60
-        driver.arm()
-        clock = 103
-        driver.tick()
-        driver.cancel()
-        clock = 200
-        driver.tick()
-
-        XCTAssertTrue(history.records.isEmpty)
-    }
-
-    /// Measurements must not leak from one sequence into the next.
-    func testConsecutiveSleepsAreMeasuredIndependently() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-
-        mouse.secondsSinceMoved = 0
-        driver.arm()
-        clock = 105
-        driver.tick()
-        clock = 109
-        mouse.secondsSinceMoved = 2
-        driver.tick()
-        XCTAssertEqual(history.last?.total ?? 0, 9, accuracy: 0.001)
-
-        // Second sleep: mouse already still, so no settling at all.
-        clock = 200
-        mouse.secondsSinceMoved = 60
-        driver.arm()
-        clock = 205
-        driver.tick()
-
-        XCTAssertEqual(history.records.count, 2)
-        XCTAssertEqual(history.last?.total ?? 0, 5, accuracy: 0.001)
-        XCTAssertEqual(history.last?.settling, 0)
-        XCTAssertEqual(history.last?.restarts, 0)
-    }
-
-    func testNotifiesWhenHistoryChanges() {
-        let history = makeHistory()
-        let driver = makeDriver(history: history)
-        var notifications = 0
-        driver.onHistoryChange = { notifications += 1 }
-
-        mouse.secondsSinceMoved = 60
-        driver.arm()
-        clock = 105
-        driver.tick()
-
-        XCTAssertEqual(notifications, 1)
-    }
-
-    func testPicksUpPreferenceChangesOnTheNextArm() {
-        let driver = makeDriver()
-        mouse.secondsSinceMoved = 60
-
-        config = SleepCoordinator.Config(countdown: 20, quiet: 3)
-        driver.arm()
-        XCTAssertEqual(driver.phase, .counting(remaining: 20))
-
-        clock += 19
-        driver.tick()
-        XCTAssertEqual(sleeper.callCount, 0)
-        clock += 1
-        driver.tick()
-        XCTAssertEqual(sleeper.callCount, 1)
     }
 }
 

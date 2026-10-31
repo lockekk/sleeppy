@@ -6,11 +6,6 @@ import SleeppyCore
 final class StatusItemController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private let history: SleepHistory
-    private let formatter = SleepHistoryFormatter()
-
-    /// How many past sleeps the History submenu lists.
-    private static let recentCount = 5
 
     /// How wide the item sits when there is no countdown in it.
     ///
@@ -57,9 +52,6 @@ final class StatusItemController: NSObject {
     private let timeLeftItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let turnOffItem = NSMenuItem(title: "Cancel Awake", action: nil, keyEquivalent: "")
     private let keepAwakeFormatter = KeepAwakeFormatter()
-    private let lastSleepItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let historyItem = NSMenuItem(title: "Sleep History", action: nil, keyEquivalent: "")
-    private let historySubmenu = NSMenu()
 
     /// What the two publishers last said. Kept so either can be re-rendered
     /// without the other's news going stale; see `refresh()`.
@@ -110,12 +102,10 @@ final class StatusItemController: NSObject {
     /// `keepAwakeLetsDisplaySleep` is where the checkbox starts, and from then
     /// on it follows `renderKeepAwake`.
     init(
-        history: SleepHistory,
         requiresDoubleClick: @escaping () -> Bool,
         keepAwakeDuration: KeepAwakeDuration,
         keepAwakeLetsDisplaySleep: Bool
     ) {
-        self.history = history
         self.requiresDoubleClick = requiresDoubleClick
         self.durationView = KeepAwakeDurationView(duration: keepAwakeDuration)
         self.keepAwakeLetsDisplaySleep = keepAwakeLetsDisplaySleep
@@ -182,14 +172,6 @@ final class StatusItemController: NSObject {
         menu.addItem(cancelItem)
         buildKeepAwakeMenu()
         menu.addItem(keepAwakeItem)
-        menu.addItem(.separator())
-
-        // Rebuilt from history every time the menu opens; see refreshHistory().
-        lastSleepItem.isEnabled = false
-        menu.addItem(lastSleepItem)
-        historyItem.submenu = historySubmenu
-        menu.addItem(historyItem)
-
         menu.addItem(.separator())
         menu.addItem(withTitle: "Preferences…", action: #selector(openPreferences), keyEquivalent: ",")
         menu.addItem(withTitle: "About Sleeppy", action: #selector(about), keyEquivalent: "")
@@ -265,43 +247,6 @@ final class StatusItemController: NSObject {
         timeLeftItem.isHidden = false
     }
 
-    /// Rebuilds the history section. Called just before the menu opens, so the
-    /// relative times ("5 min ago") are never stale.
-    private func refreshHistory() {
-        let now = Date()
-        lastSleepItem.title = formatter.lastSleepSummary(history.last, now: now)
-
-        historySubmenu.removeAllItems()
-
-        let today = SleepStats(history.records(onSameDayAs: now))
-        let todayItem = NSMenuItem(title: "Today: " + formatter.statsSummary(today),
-                                   action: nil, keyEquivalent: "")
-        todayItem.isEnabled = false
-        historySubmenu.addItem(todayItem)
-
-        let recent = history.recent(Self.recentCount)
-        if !recent.isEmpty {
-            historySubmenu.addItem(.separator())
-            for record in recent {
-                let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                // Monospaced digits keep the times and durations in columns.
-                item.attributedTitle = NSAttributedString(
-                    string: formatter.row(record, now: now),
-                    attributes: [.font: NSFont.monospacedDigitSystemFont(
-                        ofSize: NSFont.systemFontSize, weight: .regular)]
-                )
-                historySubmenu.addItem(item)
-            }
-            historySubmenu.addItem(.separator())
-            let clear = NSMenuItem(title: "Clear History", action: #selector(clearHistory), keyEquivalent: "")
-            clear.target = self
-            historySubmenu.addItem(clear)
-        }
-
-        historyItem.isEnabled = true
-    }
-
     @objc private func statusItemClicked() {
         // A left click is the whole interface — it must not cost a menu.
         // The menu is on right-click, which NSStatusItem only offers by
@@ -312,7 +257,6 @@ final class StatusItemController: NSObject {
         } ?? false
 
         if isRightClick {
-            refreshHistory()
             refreshKeepAwake(now: Date())
             statusItem.menu = menu
             statusItem.button?.performClick(nil)
@@ -322,10 +266,6 @@ final class StatusItemController: NSObject {
             // event means no gesture to count, so it reads as a plain click.
             onClick?(NSApp.currentEvent?.clickCount ?? 1)
         }
-    }
-
-    @objc private func clearHistory() {
-        history.clear()
     }
 
     @objc private func toggleSleep() {

@@ -90,9 +90,8 @@ moving the cursor won't hold sleep off. Drags count as movement.
   full 2 seconds, and if you never stop moving, it never sleeps.
 - Click again to pause. The next click carries on from where it stopped, even
   an hour later. To call it off, right-click and choose **Cancel Sleep**.
-- Right-click for the menu: Sleep Now, Keep Awake, your last sleep, sleep
-  history, Preferences, About, Support Sleeppy and Quit. While it's open, **⌘S** sleeps,
-  **⌘P** pauses or continues, **⌘C** cancels, **⌘K** toggles Keep Awake and
+- Right-click for the menu: Sleep Now, Keep Awake, Preferences, About, Support
+  Sleeppy and Quit. While it's open, **⌘S** sleeps, **⌘P** pauses or continues, **⌘C** cancels, **⌘K** toggles Keep Awake and
   **⌘T** keeps the Mac awake for the time you've set.
 - Set both delays in Preferences. **Double-click to sleep** is there too, if
   one click is too easy to hit by accident.
@@ -179,34 +178,6 @@ show. If the Mac sleeps in the meantime, say with the lid closed, and wakes afte
 that time, Keep Awake is already off. Choosing **For …** again while it runs
 starts the time over from now. Sleeppy remembers the length you set and
 whether the display may turn off, not whether Keep Awake was on.
-
-</details>
-
-<details>
-<summary>Sleep history</summary>
-
-Sleeppy logs how long each sleep took, so you can see what the waiting costs.
-The menu shows the latest one, and **Sleep History** breaks it down:
-
-```
-Last sleep: 7.3s · 7m ago
-Sleep History ▸  Today: 4 sleeps · avg 7.8s · longest 12.6s
-                 ─────────────────────────────────────────
-                 19:24 — 7.3s  (2.3s settling, 1 restart)
-                 18:31 — 5.0s  (mouse already still)
-                 17:01 — 12.6s (7.6s settling, 3 restarts)
-                 15:31 — 6.1s  (1.1s settling)
-                 Yesterday 15:45 — 8.4s (3.4s settling, 2 restarts)
-                 ─────────────────────────────────────────
-                 Clear History
-```
-
-The total runs from your click until Sleeppy tells the Mac to sleep, leaving
-out time spent paused. Settling is the part spent waiting for the mouse after
-the countdown, and restarts count how often the mouse moved during that wait.
-
-Sleeppy keeps the last 50 sleeps and lists the latest 5. The history stays on
-your Mac in Sleeppy's own preferences, and **Clear History** deletes it.
 
 </details>
 

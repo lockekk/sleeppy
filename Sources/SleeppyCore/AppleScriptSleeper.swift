@@ -105,8 +105,6 @@ public struct FallbackSleeper: SystemSleeping {
 /// `auto` has nothing to fall back to, which is the intended shape: one sleep
 /// route, easier to explain at review and provably identical in behaviour,
 /// since the rungs below it were unreachable under the sandbox anyway.
-/// `SleepRoute` keeps all three cases in both builds — it is decoded from
-/// stored history, and a record written by a direct build must still read.
 public enum SleepMethod: String, CaseIterable {
     /// IOKit, then `pmset`, then Apple events — or IOKit alone in a store
     /// build. What ships.

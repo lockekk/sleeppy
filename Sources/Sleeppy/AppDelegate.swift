@@ -3,7 +3,6 @@ import SleeppyCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
-    private let history = SleepHistory()
     private let remoteSessions: RemoteSessionDetecting = SystemRemoteSessionMonitor()
     private var statusItem: StatusItemController!
     private var driver: SleepDriver!
@@ -21,8 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var configOverride: SleepCoordinator.Config?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // What the sleep history logged before it was taken out. Clear History
+        // went with it and was the only way to delete this, so it goes here.
+        UserDefaults.standard.removeObject(forKey: "sleepHistory")
+
         statusItem = StatusItemController(
-            history: history,
             // Read per call, so the tooltip is right on the first render of the
             // session and follows the setting from then on.
             requiresDoubleClick: { [preferences] in preferences.doubleClickToSleep },
@@ -36,8 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             // Chosen once, here: switching route is a test, and a test wants a
             // relaunch anyway.
-            sleeper: preferences.sleepMethod.makeSleeper(),
-            history: history
+            sleeper: preferences.sleepMethod.makeSleeper()
         )
         wakeWatcher = WakeWatcher(configProvider: { [preferences] in preferences.wakeConfig })
         observePowerNotifications()
@@ -63,8 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the switch on.
             self?.keepAwake.turnOff()
             // Into the normal sequence rather than straight to `pmset`, so an
-            // automatic sleep gets the same stillness check, the same history
-            // entry, and the same last chance to pause it as a clicked one.
+            // automatic sleep gets the same stillness check and the same last
+            // chance to pause it as a clicked one.
             driver?.arm()
         }
         statusItem.onClick = { [weak self] clickCount in

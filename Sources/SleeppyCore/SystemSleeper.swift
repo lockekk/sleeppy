@@ -8,7 +8,7 @@ import IOKit.pwr_mgt
 /// `auto` is exactly the case where the configured value answers nothing, so a
 /// successful sleep reports the rung that did the work rather than the setting
 /// that chose it. Raw values match `SleepMethod`'s so the two read alike.
-public enum SleepRoute: String, Codable, Equatable {
+public enum SleepRoute: String, Equatable {
     case powerManagement = "iokit"
     case pmset
     case appleScript = "applescript"

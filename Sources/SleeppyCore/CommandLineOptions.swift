@@ -326,7 +326,7 @@ public enum CommandLineParser {
       5  Sleeppy is not running, so there is nothing to drive.
 
     A real sleep is handed to the running menu bar app, which runs the identical
-    click path: the same countdown in the same menu bar, the same history entry.
+    click path: the same countdown in the same menu bar.
     Exit 0 means the app took the request, not that the Mac is asleep yet.
     """
 }

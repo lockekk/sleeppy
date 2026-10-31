@@ -44,15 +44,6 @@ final class SleepMethodTests: XCTestCase {
         #endif
     }
 
-    /// A history written by a direct build has to stay readable by a store one,
-    /// which is why `SleepRoute` keeps every case in both shapes even where the
-    /// route that produced it no longer exists.
-    func testEveryRouteStillDecodesInBothShapes() {
-        XCTAssertEqual(SleepRoute(rawValue: "iokit"), .powerManagement)
-        XCTAssertEqual(SleepRoute(rawValue: "pmset"), .pmset)
-        XCTAssertEqual(SleepRoute(rawValue: "applescript"), .appleScript)
-    }
-
     /// `defaults write sleepMethod pmset` left behind by a direct build must not
     /// leave a store build with no route at all. Unknown wording falls back to
     /// the default, which is the one route it has.
@@ -152,8 +143,8 @@ final class SleepMethodTests: XCTestCase {
     }
 
     /// A chain reports the rung that worked, not the one wrapping it. Without
-    /// this the history of an `auto` build would be unable to tell the sandbox
-    /// result apart from a silent fall through to pmset.
+    /// this an `auto` build's route could not tell the sandbox result apart
+    /// from a silent fall through to pmset.
     func testTheChainReportsTheRouteOfTheRungThatSucceeded() {
         let iokit = RecordingSleeper()
         iokit.result = .failure(SleepError.powerManagementFailed(code: kIOReturnNotPrivileged))
@@ -173,8 +164,8 @@ final class SleepMethodTests: XCTestCase {
         XCTAssertEqual(appleScript.callCount, 0)
     }
 
-    /// Real sleepers each report their own route, so the names in a history row
-    /// mean what the preference of the same name means.
+    /// Real sleepers each report their own route, so a route's name means what
+    /// the preference of the same name means.
     func testRouteNamesMatchTheMethodNamesTheyCorrespondTo() {
         XCTAssertEqual(SleepRoute.powerManagement.rawValue, SleepMethod.powerManagement.rawValue)
         XCTAssertEqual(SleepRoute.pmset.rawValue, SleepMethod.pmset.rawValue)

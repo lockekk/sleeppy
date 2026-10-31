@@ -139,10 +139,7 @@ enum CommandLineRunner {
         let sleeper = RecordingSleeper()
         let driver = SleepDriver(
             configProvider: { options.config },
-            sleeper: sleeper,
-            // A rehearsal is not a sleep and does not belong in the history the
-            // menu shows.
-            history: nil
+            sleeper: sleeper
         )
 
         var restarts = 0
@@ -274,9 +271,9 @@ private final class RecordingSleeper: SystemSleeping {
 
     func sleepNow(completion: @escaping (Result<SleepRoute, Error>) -> Void) {
         didSleep = true
-        // Nothing reads this — a rehearsal passes `history: nil`, so no record
-        // is written. It reports the route a real run would have reached first
-        // anyway, so the fake never claims to be a rung it is standing in for.
+        // Nothing reads the route. It reports the one a real run would have
+        // reached first anyway, so the fake never claims to be a rung it is
+        // standing in for.
         completion(.success(.powerManagement))
     }
 }

@@ -2,8 +2,8 @@ import Foundation
 
 /// The strings a timed Keep Awake shows: its length in the menu, and when it
 /// ends in the menu and the tooltip. Takes its calendar and "now" as arguments,
-/// like `SleepHistoryFormatter`, so the wording is testable without a running
-/// app or a particular machine clock.
+/// so the wording is testable without a running app or a particular machine
+/// clock.
 public struct KeepAwakeFormatter {
     private let locale: Locale
     private let calendar: Calendar

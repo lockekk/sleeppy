@@ -91,7 +91,7 @@ build/Sleeppy.app/Contents/MacOS/Sleeppy probe   # what the readers see
 |---|---|
 | `Sources/SleeppyCore/` | The state machine and its system interfaces. No AppKit UI, fully tested. |
 | `Sources/Sleeppy/` | The AppKit shell: status item, preferences window, login item. |
-| `Tests/SleeppyCoreTests/` | Tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, history, preference clamping, and command-line parsing. |
+| `Tests/SleeppyCoreTests/` | Tests covering the sleep sequence, pause and resume, the driver, the wake watch, sleep routing, preference clamping, and command-line parsing. |
 | `scripts/` | Bundle assembly, signing/notarization, icon generation. |
 
 The split exists so the interesting part can be tested without a running
@@ -215,8 +215,8 @@ Build one to see for yourself:
 ENTITLEMENTS=Resources/SleeppyMAS.entitlements make app
 ```
 
-A sandboxed build gets its own container: its preferences start empty, its sleep
-history is separate, and `defaults write com.lockekk.sleeppy …` won't reach it.
+A sandboxed build gets its own container: its preferences start empty, and
+`defaults write com.lockekk.sleeppy …` won't reach it.
 
 To find out whether some other system reading survives the sandbox, sign a
 throwaway bundle with `Resources/SleeppyMAS.entitlements` and have it *read* and
