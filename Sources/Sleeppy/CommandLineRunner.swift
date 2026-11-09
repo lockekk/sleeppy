@@ -139,8 +139,12 @@ enum CommandLineRunner {
         let sleeper = RecordingSleeper()
         let driver = SleepDriver(
             configProvider: { options.config },
-            sleeper: sleeper
+            sleeper: sleeper,
+            protectsRemoteSessions: { Preferences().protectRemoteSessions }
         )
+        // No confirmer: a CLI has nowhere to put the dialog, so somebody who
+        // logs in remotely mid-rehearsal ends it, exactly as the guard above
+        // would have refused them at the start.
 
         var restarts = 0
         var settlingSince: TimeInterval?
@@ -164,9 +168,28 @@ enum CommandLineRunner {
 
         let started = CACurrentMediaTime()
         let deadline = options.timeout.map { started + $0 }
-        driver.arm()
+        func refused() -> Int32 {
+            finish(
+                DryRunReport(
+                    outcome: .refusedRemoteSessions,
+                    total: CACurrentMediaTime() - started,
+                    settling: settlingSince.map { CACurrentMediaTime() - $0 } ?? 0,
+                    restarts: restarts,
+                    reachedSettling: settlingSince != nil,
+                    countdown: options.countdown,
+                    quiet: options.quiet
+                ),
+                json: options.json
+            )
+        }
+        // `--yes` got past the guard above, so whoever is logged in now is
+        // agreed to; only somebody new is asked about.
+        guard driver.arm(acknowledgingRemoteSessions: options.confirmed) else { return refused() }
 
         while !sleeper.didSleep {
+            // Back to idle without the sleeper having been called is the
+            // driver declining at the last moment.
+            if case .idle = driver.phase { return refused() }
             if let deadline, CACurrentMediaTime() >= deadline {
                 driver.cancel()
                 return finish(
@@ -225,7 +248,8 @@ enum CommandLineRunner {
 
     // MARK: - Guards and helpers
 
-    /// The same question `AppDelegate.confirmSleepWithRemoteSessions` asks,
+    /// The same question `SleepDriver.confirmSleepWithRemoteSessions` puts to
+    /// the user in the app,
     /// answered without a dialog. A CLI has nowhere to put a modal, and the
     /// status item's dialog defaults to Cancel, so refusing is the faithful
     /// translation — and it makes the automatable path the safe one.

@@ -3,7 +3,6 @@ import SleeppyCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
-    private let remoteSessions: RemoteSessionDetecting = SystemRemoteSessionMonitor()
     private var statusItem: StatusItemController!
     private var driver: SleepDriver!
     private var wakeWatcher: WakeWatcher!
@@ -38,7 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             // Chosen once, here: switching route is a test, and a test wants a
             // relaunch anyway.
-            sleeper: preferences.sleepMethod.makeSleeper()
+            sleeper: preferences.sleepMethod.makeSleeper(),
+            protectsRemoteSessions: { [preferences] in preferences.protectRemoteSessions }
         )
         wakeWatcher = WakeWatcher(configProvider: { [preferences] in preferences.wakeConfig })
         observePowerNotifications()
@@ -53,20 +53,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         driver.onSleepFailure = { [weak self] error in
             self?.presentSleepFailure(error)
         }
+        driver.confirmSleepWithRemoteSessions = { [weak self] sessions in
+            self?.confirmSleep(over: sessions) ?? false
+        }
         wakeWatcher.onWatchChange = { [weak statusItem] remaining in
             // A sleep nobody asked for should be visible while it is coming,
             // not only in the five seconds at the end of it.
             statusItem?.renderWatch(remaining)
         }
         wakeWatcher.onSleepRequested = { [weak self, weak driver] in
+            // Into the normal sequence rather than straight to `pmset`, so an
+            // automatic sleep gets the same stillness check, the same last
+            // chance to pause it and the same remote-session question as a
+            // clicked one. The watch stands down while anybody is logged in
+            // remotely, so the question only comes up for somebody who
+            // connects in the last few seconds — and a dialog left unanswered
+            // on an empty desk keeps the Mac awake, which is the right way to
+            // be wrong.
+            guard driver?.arm() == true else { return }
             // Belt and braces: the watch stands down while anything holds sleep
             // off, this assertion included, so it should never reach here with
             // the switch on.
             self?.keepAwake.turnOff()
-            // Into the normal sequence rather than straight to `pmset`, so an
-            // automatic sleep gets the same stillness check and the same last
-            // chance to pause it as a clicked one.
-            driver?.arm()
         }
         statusItem.onClick = { [weak self] clickCount in
             guard let self else { return }
@@ -162,11 +170,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// anyway, but the user taking the wheel should not wait on a tick.
     private func perform(_ action: ClickAction) {
         wakeWatcher.cancel()
-        // Asking for a sleep is the one thing that outranks the switch. A
-        // forced sleep goes straight past the assertion anyway, so leaving it
-        // held would only mean waking up to a Mac still refusing to doze, with
-        // the menu item explaining why nobody read it.
-        if case .arm = action { keepAwake.turnOff() }
 
         switch action {
         case .ignore:
@@ -174,11 +177,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .cancelKeepAwake:
             keepAwake.turnOff()
         case .arm:
-            // Only an arming click is worth asking about. Pausing or resuming a
-            // sequence already under way disconnects nobody, and a prompt on
-            // every click would be unusable.
-            guard confirmSleepWithRemoteSessions() else { return }
-            driver.arm()
+            // The driver asks about remote sessions first, and declining
+            // leaves everything as it was — Keep Awake included.
+            guard driver.arm() else { return }
+            // Asking for a sleep is the one thing that outranks the switch. A
+            // forced sleep goes straight past the assertion anyway, so leaving
+            // it held would only mean waking up to a Mac still refusing to
+            // doze, with the menu item explaining why nobody read it.
+            keepAwake.turnOff()
         case .pause:
             driver.pause()
         case .resume:
@@ -208,20 +214,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         switch url.host {
         case "sleep":
-            // `--yes` was already answered on the other side, where the refusal
-            // could be an exit code. Without it the guard still runs: this URL
-            // can be typed by hand, and a hand-typed one deserves the dialog.
-            if value("yes") != "1", !confirmSleepWithRemoteSessions() { return }
+            // Set before arming, since arming is what reads it.
+            let previousOverride = configOverride
             configOverride = Self.config(
                 countdown: value("countdown"),
                 quiet: value("quiet"),
                 preferences: preferences
             )
-            wakeWatcher.cancel()
             // Arm rather than toggle: `sleep` means sleep. Toggling would make
             // a second invocation pause the first one's countdown, which reads
             // as the command having silently done nothing.
-            driver.arm()
+            //
+            // `--yes` was already answered on the other side, where the refusal
+            // could be an exit code, so the sessions open now count as agreed
+            // to. Without it the dialog still comes up: this URL can be typed
+            // by hand, and a hand-typed one deserves the question.
+            guard driver.arm(acknowledgingRemoteSessions: value("yes") == "1") else {
+                // Declined: nothing armed, so nothing will reach idle to clear
+                // the override, and it must not leak into the next click.
+                configOverride = previousOverride
+                return
+            }
+            wakeWatcher.cancel()
 
         case "cancel":
             wakeWatcher.cancel()
@@ -298,17 +312,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         preferencesWindow?.show()
     }
 
-    /// Asks before a click cuts off somebody working from elsewhere, and
-    /// returns whether to go ahead.
-    ///
-    /// Only the click path asks. The wake watcher faces the same hazard and
-    /// answers it by standing down silently — a machine nobody is sitting at
-    /// has nobody to answer a dialog either.
-    private func confirmSleepWithRemoteSessions() -> Bool {
-        guard preferences.protectRemoteSessions else { return true }
-        let sessions = remoteSessions.activeRemoteSessions()
-        guard !sessions.isEmpty else { return true }
-
+    /// Asks before a sleep cuts off somebody working from elsewhere, and
+    /// returns whether to go ahead. The driver decides when to ask — on arming,
+    /// on resuming, and at the last moment before sleeping — and only ever
+    /// about somebody the user has not already agreed to.
+    private func confirmSleep(over sessions: [RemoteSession]) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = sessions.count == 1

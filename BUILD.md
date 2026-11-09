@@ -127,7 +127,10 @@ Two behaviours are worth knowing:
 
 - **A remote login is a refusal, not a prompt.** There is no dialog to show, and
   the one the menu bar shows defaults to Cancel — so `sleep` exits 3 and does
-  nothing while somebody is logged in from elsewhere. `--yes` overrides it.
+  nothing while somebody is logged in from elsewhere. `--yes` overrides it for
+  the sessions open at the time; somebody who connects during the countdown
+  still gets the menu bar's dialog. A dry run has no dialog, so a login during
+  one stops it with exit 3.
 - **`--dry-run` sleeps nothing.** It runs the real countdown and the real
   stillness check against the real mouse, then reports what would have happened.
   It needs no running app, which makes it the part that is safe to automate.

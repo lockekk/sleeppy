@@ -147,6 +147,7 @@ final class CommandLineReportsTests: XCTestCase {
     func testDryRunExitCodes() {
         XCTAssertEqual(dryRun(.wouldSleep).exitCode, 0)
         XCTAssertEqual(dryRun(.timedOut).exitCode, 4)
+        XCTAssertEqual(dryRun(.refusedRemoteSessions).exitCode, 3)
     }
 
     func testDryRunSaysNothingWasSlept() {
@@ -170,6 +171,12 @@ final class CommandLineReportsTests: XCTestCase {
         XCTAssertEqual(payload["dryRun"] as? Bool, true)
         XCTAssertEqual(payload["outcome"] as? String, "wouldSleep")
         XCTAssertEqual(payload["mouseRestarts"] as? Int, 3)
+    }
+
+    func testDryRunStoppedByARemoteLoginSaysSo() throws {
+        let report = dryRun(.refusedRemoteSessions)
+        XCTAssertTrue(report.text.contains("logged in remotely"), report.text)
+        XCTAssertEqual(try json(report.json)["outcome"] as? String, "refusedRemoteSessions")
     }
 
     private func dryRun(

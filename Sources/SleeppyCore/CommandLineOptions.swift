@@ -322,6 +322,7 @@ public enum CommandLineParser {
       1  The sleep failed, or the request could not be delivered.
       2  The arguments did not parse.
       3  Refused: somebody is logged in remotely and --yes was not given.
+         For a dry run: somebody logged in remotely while it ran.
       4  Timed out waiting for the mouse to hold still.
       5  Sleeppy is not running, so there is nothing to drive.
 

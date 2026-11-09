@@ -20,7 +20,7 @@ public struct ProbeReport: Equatable {
     /// Whether arming right now would go through, and if not, why not.
     public enum Verdict: Equatable {
         case wouldSleep
-        /// The check at `AppDelegate.confirmSleepWithRemoteSessions`, answered
+        /// The check at `SleepDriver.confirmSleepWithRemoteSessions`, answered
         /// without a dialog to answer it with.
         case refusedRemoteSessions([RemoteSession])
     }
@@ -186,6 +186,10 @@ public struct DryRunReport: Equatable {
         case wouldSleep
         /// `--timeout` expired with the mouse still moving.
         case timedOut
+        /// Somebody logged in remotely during the rehearsal. The app would have
+        /// asked before sleeping; a command line has nobody to ask, so it
+        /// stops, just as it refuses one already logged in without `--yes`.
+        case refusedRemoteSessions
     }
 
     public let outcome: Outcome
@@ -220,11 +224,13 @@ public struct DryRunReport: Equatable {
         self.quiet = quiet
     }
 
-    /// 0 when the sequence would have slept, 4 when it ran out of patience.
-    /// Matches the table in `CommandLineParser.usage`.
+    /// 0 when the sequence would have slept, 3 when a remote login stopped it,
+    /// 4 when it ran out of patience. Matches the table in
+    /// `CommandLineParser.usage`.
     public var exitCode: Int32 {
         switch outcome {
         case .wouldSleep: return 0
+        case .refusedRemoteSessions: return 3
         case .timedOut: return 4
         }
     }
@@ -234,6 +240,9 @@ public struct DryRunReport: Equatable {
         switch outcome {
         case .wouldSleep:
             lines.append("would sleep now — nothing was slept")
+        case .refusedRemoteSessions:
+            lines.append("stopped — somebody logged in remotely during the sequence, "
+                + "and the app would have asked before sleeping on them")
         case .timedOut where reachedSettling:
             lines.append("timed out — the mouse never held still for \(SecondsFormatter.string(quiet))")
         case .timedOut:
@@ -250,7 +259,7 @@ public struct DryRunReport: Equatable {
     public var json: String {
         ProbeReport.encode([
             "dryRun": true,
-            "outcome": outcome == .wouldSleep ? "wouldSleep" : "timedOut",
+            "outcome": Self.name(of: outcome),
             "totalSeconds": total,
             "settlingSeconds": settling,
             "mouseRestarts": restarts,
@@ -258,6 +267,14 @@ public struct DryRunReport: Equatable {
             "countdownSeconds": countdown,
             "quietSeconds": quiet,
         ])
+    }
+
+    private static func name(of outcome: Outcome) -> String {
+        switch outcome {
+        case .wouldSleep: return "wouldSleep"
+        case .timedOut: return "timedOut"
+        case .refusedRemoteSessions: return "refusedRemoteSessions"
+        }
     }
 }
 

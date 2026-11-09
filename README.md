@@ -106,7 +106,11 @@ moving the cursor won't hold sleep off. Drags count as movement.
   but not the screen, like an overnight download: the screen dims, turns off
   and locks as usual, and the Mac keeps running.
 - With **Keep awake during SSH sessions** on, which is the default, Sleeppy
-  asks before a click would cut off somebody logged in from another machine.
+  asks before a sleep would cut off somebody logged in from another machine:
+  when you click, when you continue a paused sleep, and again just before the
+  Mac goes down, in case someone connected during the countdown. Choosing
+  **Sleep Anyway** at that last moment starts the countdown over, so the click
+  itself can't wake the Mac back up.
 
 <details>
 <summary>Why not Apple menu ▸ Sleep?</summary>
