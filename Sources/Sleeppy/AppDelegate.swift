@@ -1,13 +1,16 @@
 import AppKit
 import SleeppyCore
+import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private var statusItem: StatusItemController!
     private var driver: SleepDriver!
     private var wakeWatcher: WakeWatcher!
+    private var wakeOnLANWatcher: WakeOnLANWatcher!
+    private var powerObserver: SystemPowerObserver?
     /// The other direction: holding the Mac awake rather than sleeping it. Off
-    /// at every launch on purpose — a Mac that silently refuses to sleep after
+    /// on ordinary launches — a Mac that silently refuses to sleep after
     /// a restart, with nobody left to remember why, is the failure this app
     /// exists to prevent. Whether it lets the screen go dark is remembered,
     /// though: that is how somebody likes it held, not a hold.
@@ -42,6 +45,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         wakeWatcher = WakeWatcher(configProvider: { [preferences] in preferences.wakeConfig })
         observePowerNotifications()
+        wakeOnLANWatcher = WakeOnLANWatcher(
+            isEnabled: { [preferences] in preferences.keepAwakeAfterWakeOnLAN })
+        wakeOnLANWatcher.onMagicPacket = { [weak self] in
+            guard let self else { return }
+            self.changeKeepAwake {
+                let log = Logger(subsystem: "Sleeppy", category: "wake-on-lan")
+                do {
+                    try $0.turnOnAfterRemoteWake()
+                    log.notice("PreventSystemSleep active indefinitely")
+                } catch {
+                    log.error("Remote wake assertion failed: \(error.localizedDescription, privacy: .public)")
+                    throw error
+                }
+            }
+        }
+        powerObserver = SystemPowerObserver { [weak self] in
+            self?.wakeOnLANWatcher.systemDidWake()
+        }
 
         driver.onPhaseChange = { [weak self, weak statusItem] phase in
             statusItem?.render(phase)
@@ -123,6 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusItem.onOpenPreferences = { [weak self] in
             self?.showPreferences()
+        }
+
+        // A live update can explicitly hand over a WoL hold while the
+        // old copy still owns it. Never persist the request across launches.
+        if ProcessInfo.processInfo.environment["SLEEPPY_HANDOFF_INDEFINITE"] == "1",
+           SystemSleepAssertionMonitor().sleepPreventingAssertions().contains(where: {
+               $0.owner == "Sleeppy" && $0.name == KeepAwake.assertionReason
+                   && $0.type == "PreventSystemSleep"
+           }) {
+            wakeOnLANWatcher.onMagicPacket?()
         }
     }
 
@@ -298,6 +329,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func systemWillSleep() {
         wakeWatcher.systemWillSleep()
+        wakeOnLANWatcher.stop()
+        keepAwake.systemWillSleep()
     }
 
     private func showPreferences() {

@@ -12,10 +12,13 @@ public protocol SleepPreventing {
     /// Hold idle sleep off until `allow()`, and the display's idle sleep with it
     /// when `keepsDisplayOn`.
     ///
-    /// Asked again while holding, only the display half moves: the machine is
+    /// With `blocksSystemSleep` a DarkWake is held too, on AC power, which
+    /// holding off idle sleep alone is not relied on to do.
+    ///
+    /// Asked again while holding, only the optional halves move: the machine is
     /// never left unheld in between. Throws if power management refuses, and
     /// then whatever was held before the call is all that is held.
-    func prevent(reason: String, keepsDisplayOn: Bool) throws
+    func prevent(reason: String, keepsDisplayOn: Bool, blocksSystemSleep: Bool) throws
     /// Let go. Called on something holding nothing it does nothing, so it is
     /// safe on any path that is not sure.
     func allow()
@@ -92,6 +95,13 @@ public final class KeepAwake {
     /// hold will be held.
     public private(set) var letsDisplaySleep: Bool
 
+    /// Whether this hold also keeps a DarkWake up. Only after a Wake on LAN.
+    public private(set) var blocksSystemSleep = false
+
+    /// Set while a hold that a Wake on LAN started is running: the display
+    /// choice to go back to when it ends.
+    private var displayChoiceBeforeRemoteWake: Bool?
+
     /// Fired whenever the state or `letsDisplaySleep` changes, and only then:
     /// the menu bar reflects both, and a redundant off would flicker the icon.
     public var onChange: ((State) -> Void)?
@@ -126,8 +136,44 @@ public final class KeepAwake {
         guard isOn else { return }
         cancelTimer()
         prevention.allow()
+        blocksSystemSleep = false
+        if let choice = displayChoiceBeforeRemoteWake {
+            letsDisplaySleep = choice
+            displayChoiceBeforeRemoteWake = nil
+        }
         state = .off
         onChange?(.off)
+    }
+
+    /// A magic packet selects Indefinitely, preserving any active display choice.
+    public func turnOnAfterRemoteWake() throws {
+        let startsHold = !isOn
+        try prevention.prevent(reason: Self.assertionReason,
+                               keepsDisplayOn: !startsHold && !letsDisplaySleep,
+                               blocksSystemSleep: true)
+        blocksSystemSleep = true
+        if startsHold {
+            displayChoiceBeforeRemoteWake = letsDisplaySleep
+            letsDisplaySleep = true
+        }
+        cancelTimer()
+        state = .indefinite
+        onChange?(state)
+    }
+
+    /// Call when somebody sends the machine to sleep. The stronger hold would
+    /// leave it running behind a dark screen instead.
+    public func systemWillSleep() {
+        guard blocksSystemSleep else { return }
+        if displayChoiceBeforeRemoteWake != nil {
+            turnOff()
+        } else {
+            // Releasing is never refused, and the display is not being retaken.
+            try? prevention.prevent(reason: Self.assertionReason,
+                                    keepsDisplayOn: !letsDisplaySleep,
+                                    blocksSystemSleep: false)
+            blocksSystemSleep = false
+        }
     }
 
     /// The Indefinitely item, which is a checkbox: off when that is what is on,
@@ -147,9 +193,12 @@ public final class KeepAwake {
     public func setLetsDisplaySleep(_ lets: Bool) throws {
         guard lets != letsDisplaySleep else { return }
         if isOn {
-            try prevention.prevent(reason: Self.assertionReason, keepsDisplayOn: !lets)
+            try prevention.prevent(reason: Self.assertionReason, keepsDisplayOn: !lets,
+                                   blocksSystemSleep: blocksSystemSleep)
         }
         letsDisplaySleep = lets
+        // A choice made by hand outlasts the hold it was made during.
+        displayChoiceBeforeRemoteWake = displayChoiceBeforeRemoteWake.map { _ in lets }
         onChange?(state)
     }
 
@@ -179,7 +228,8 @@ public final class KeepAwake {
         // gap that the very idle sleep this is holding off could land in.
         if !isOn {
             try prevention.prevent(reason: Self.assertionReason,
-                                   keepsDisplayOn: !letsDisplaySleep)
+                                   keepsDisplayOn: !letsDisplaySleep,
+                                   blocksSystemSleep: false)
         }
         state = newState
         if case let .until(end) = newState {
@@ -220,6 +270,8 @@ public final class IOPMSleepPreventer: SleepPreventing {
     private var system: IOPMAssertionID?
     /// Held beside it unless the display is being let sleep.
     private var display: IOPMAssertionID?
+    /// Held after a Wake on LAN, to keep a DarkWake up.
+    private var darkWake: IOPMAssertionID?
 
     public init() {}
 
@@ -227,12 +279,28 @@ public final class IOPMSleepPreventer: SleepPreventing {
         allow()
     }
 
-    public func prevent(reason: String, keepsDisplayOn: Bool) throws {
+    public func prevent(reason: String, keepsDisplayOn: Bool, blocksSystemSleep: Bool) throws {
         // The machine's first, so the display's is never held alone: a screen
         // kept lit over a Mac allowed to sleep under it.
         let tookSystem = system == nil
         if tookSystem {
             system = try Self.take(kIOPMAssertionTypePreventUserIdleSystemSleep, reason: reason)
+        }
+
+        // Taken before the display moves, so a refusal changes nothing else.
+        if blocksSystemSleep, darkWake == nil {
+            do {
+                darkWake = try Self.take(kIOPMAssertionTypePreventSystemSleep as String, reason: reason)
+            } catch {
+                if tookSystem, let system {
+                    IOPMAssertionRelease(system)
+                    self.system = nil
+                }
+                throw error
+            }
+        } else if !blocksSystemSleep, let darkWake {
+            IOPMAssertionRelease(darkWake)
+            self.darkWake = nil
         }
 
         if keepsDisplayOn, display == nil {
@@ -257,8 +325,9 @@ public final class IOPMSleepPreventer: SleepPreventing {
 
     public func allow() {
         // The display's first, for the same reason it is taken second.
-        [display, system].compactMap { $0 }.forEach { IOPMAssertionRelease($0) }
+        [display, darkWake, system].compactMap { $0 }.forEach { IOPMAssertionRelease($0) }
         display = nil
+        darkWake = nil
         system = nil
     }
 

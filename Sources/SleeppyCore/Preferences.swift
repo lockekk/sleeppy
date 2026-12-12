@@ -16,6 +16,7 @@ public final class Preferences {
         public static let sleepMethod = "sleepMethod"
         public static let keepAwakeSeconds = "keepAwakeSeconds"
         public static let keepAwakeLetsDisplaySleep = "keepAwakeLetsDisplaySleep"
+        public static let keepAwakeAfterWakeOnLAN = "keepAwakeAfterWakeOnLAN"
     }
 
     public static let countdownRange: ClosedRange<TimeInterval> = 0...60
@@ -43,6 +44,7 @@ public final class Preferences {
             Key.sleepMethod: SleepMethod.default.rawValue,
             Key.keepAwakeSeconds: KeepAwakeDuration.default.seconds,
             Key.keepAwakeLetsDisplaySleep: false,
+            Key.keepAwakeAfterWakeOnLAN: false,
         ])
     }
 
@@ -139,6 +141,12 @@ public final class Preferences {
     public var keepAwakeLetsDisplaySleep: Bool {
         get { defaults.bool(forKey: Key.keepAwakeLetsDisplaySleep) }
         set { defaults.set(newValue, forKey: Key.keepAwakeLetsDisplaySleep) }
+    }
+
+    /// Whether a magic packet turns Keep Awake on indefinitely.
+    public var keepAwakeAfterWakeOnLAN: Bool {
+        get { defaults.bool(forKey: Key.keepAwakeAfterWakeOnLAN) }
+        set { defaults.set(newValue, forKey: Key.keepAwakeAfterWakeOnLAN) }
     }
 
     public var config: SleepCoordinator.Config {

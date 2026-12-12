@@ -105,6 +105,9 @@ moving the cursor won't hold sleep off. Drags count as movement.
   or you choose **Cancel Awake**. Tick **Allow Display Auto Off** for work that needs the Mac
   but not the screen, like an overnight download: the screen dims, turns off
   and locks as usual, and the Mac keeps running.
+- Tick **Keep awake after Wake on LAN** to stay up after waking the Mac from
+  another machine. A magic packet turns Keep Awake on indefinitely and leaves
+  the screen off. Cancel Awake or put the Mac to sleep to end it. Requires AC power.
 - With **Keep awake during SSH sessions** on, which is the default, Sleeppy
   asks before a sleep would cut off somebody logged in from another machine:
   when you click, when you continue a paused sleep, and again just before the

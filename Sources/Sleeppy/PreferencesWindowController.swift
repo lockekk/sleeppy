@@ -23,6 +23,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         checkboxWithTitle: "Double-click to sleep", target: nil, action: nil)
     private let remoteSessionCheckbox = NSButton(
         checkboxWithTitle: "Keep awake during SSH sessions", target: nil, action: nil)
+    private let wakeOnLANCheckbox = NSButton(
+        checkboxWithTitle: "Keep awake after Wake on LAN", target: nil, action: nil)
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
 
     private lazy var secondsFormatter: NumberFormatter = {
@@ -94,6 +96,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             + "is never harder to call off than it was to start."
         remoteSessionCheckbox.target = self
         remoteSessionCheckbox.action = #selector(remoteSessionsToggled)
+        wakeOnLANCheckbox.target = self
+        wakeOnLANCheckbox.action = #selector(wakeOnLANToggled)
+        wakeOnLANCheckbox.toolTip =
+            "Keeps this Mac awake indefinitely with the screen off. Needs AC power."
         launchAtLoginCheckbox.target = self
         launchAtLoginCheckbox.action = #selector(launchAtLoginToggled)
 
@@ -116,6 +122,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             [doubleClickCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
             [autoSleepRow, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
             [remoteSessionCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
+            [wakeOnLANCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
             [launchAtLoginCheckbox, NSGridCell.emptyContentView, NSGridCell.emptyContentView],
         ])
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -125,7 +132,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         // The full-width rows start at the left edge with everything else, and
         // span all three columns so their text is not clipped by the narrow
         // "seconds" column.
-        for spanningRow in [2, 3, 4, 5] {
+        for spanningRow in [2, 3, 4, 5, 6] {
             grid.mergeCells(inHorizontalRange: NSRange(location: 0, length: 3),
                             verticalRange: NSRange(location: spanningRow, length: 1))
         }
@@ -191,6 +198,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         updateCooldownAvailability()
         doubleClickCheckbox.state = preferences.doubleClickToSleep ? .on : .off
         remoteSessionCheckbox.state = preferences.protectRemoteSessions ? .on : .off
+        wakeOnLANCheckbox.state = preferences.keepAwakeAfterWakeOnLAN ? .on : .off
         // Awaiting approval shows as ticked: the user asked for it and macOS
         // has it registered, so an unticked box would be the app disagreeing
         // with System Settings about a thing System Settings is the record of.
@@ -243,6 +251,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     /// moment of a wake, never held by anything already counting down.
     @objc private func remoteSessionsToggled(_ sender: NSButton) {
         preferences.protectRemoteSessions = sender.state == .on
+    }
+
+    @objc private func wakeOnLANToggled(_ sender: NSButton) {
+        preferences.keepAwakeAfterWakeOnLAN = sender.state == .on
     }
 
     @objc private func cooldownChanged(_ sender: NSControl) {

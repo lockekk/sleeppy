@@ -318,6 +318,60 @@ final class KeepAwakeTests: XCTestCase {
 }
 
 /// Power management saying yes, or saying no on request.
+final class KeepAwakeRemoteWakeTests: XCTestCase {
+    private let prevention = FakePrevention()
+    private let hour = KeepAwakeDuration(minutes: 60)
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+
+    private func keepAwake() -> KeepAwake {
+        KeepAwake(prevention: prevention, now: { self.start })
+    }
+
+    func testHoldsADarkWakeWithTheScreenOffThenRestoresTheChoice() throws {
+        let subject = keepAwake()
+        try subject.turnOnAfterRemoteWake()
+        XCTAssertEqual(subject.state, .indefinite)
+        XCTAssertTrue(prevention.blocksSystemSleep)
+        XCTAssertEqual(prevention.displayRequests, [false])
+        XCTAssertTrue(subject.letsDisplaySleep)
+
+        subject.turnOff()
+        XCTAssertFalse(subject.letsDisplaySleep)
+        XCTAssertFalse(subject.blocksSystemSleep)
+    }
+
+    func testMagicPacketReplacesAnExistingTimerWithIndefinitely() throws {
+        var now = Date()
+        let subject = KeepAwake(prevention: prevention, now: { now })
+        try subject.turnOn(for: hour)
+        try subject.turnOnAfterRemoteWake()
+        now = now.addingTimeInterval(hour.seconds + 1)
+        subject.checkExpiry()
+        XCTAssertEqual(subject.state, .indefinite)
+        XCTAssertTrue(subject.blocksSystemSleep)
+        XCTAssertEqual(prevention.releases, 0)
+    }
+
+    func testAnIndefiniteHoldStaysIndefiniteAndKeepsItsDisplay() throws {
+        let subject = keepAwake()
+        try subject.turnOn()
+        try subject.turnOnAfterRemoteWake()
+        XCTAssertEqual(subject.state, .indefinite)
+        XCTAssertEqual(prevention.displayRequests.last, true)
+
+        subject.systemWillSleep()
+        XCTAssertTrue(subject.isOn)
+        XCTAssertFalse(prevention.blocksSystemSleep)
+    }
+
+    func testSleepingByHandEndsARemoteWakeHold() throws {
+        let subject = keepAwake()
+        try subject.turnOnAfterRemoteWake()
+        subject.systemWillSleep()
+        XCTAssertEqual(subject.state, .off)
+    }
+}
+
 private final class FakePrevention: SleepPreventing {
     var holds = 0
     var releases = 0
@@ -326,10 +380,14 @@ private final class FakePrevention: SleepPreventing {
     var displayRequests: [Bool] = []
     var refuse = false
 
-    func prevent(reason: String, keepsDisplayOn: Bool) throws {
+    /// Whether the last granted call asked to hold a DarkWake.
+    var blocksSystemSleep = false
+
+    func prevent(reason: String, keepsDisplayOn: Bool, blocksSystemSleep: Bool) throws {
         lastReason = reason
         if refuse { throw KeepAwakeError.refused(IOReturn(-536870212)) }
         holds += 1
+        self.blocksSystemSleep = blocksSystemSleep
         displayRequests.append(keepsDisplayOn)
     }
 
