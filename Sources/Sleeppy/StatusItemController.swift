@@ -73,6 +73,11 @@ final class StatusItemController: NSObject {
     var onClick: ((Int) -> Void)?
     /// The menu's own item. A menu selection names its action and is deliberate
     /// in a way a stray click is not, so it never asks for a second click.
+    var onScreenOff: (() -> Void)?
+    var onCancelScreenOff: (() -> Void)?
+    private var screenRemaining: TimeInterval?
+    private let screenItem = NSMenuItem(title: "Screen Off Now", action: nil, keyEquivalent: "")
+
     var onToggle: (() -> Void)?
     var onCancel: (() -> Void)?
     var onToggleKeepAwake: (() -> Void)?
@@ -170,6 +175,8 @@ final class StatusItemController: NSObject {
         cancelItem.keyEquivalent = "c"
         cancelItem.isHidden = true
         menu.addItem(cancelItem)
+        screenItem.action = #selector(startScreenOff)
+        menu.addItem(screenItem)
         buildKeepAwakeMenu()
         menu.addItem(keepAwakeItem)
         menu.addItem(.separator())
@@ -256,6 +263,10 @@ final class StatusItemController: NSObject {
             event.type == .rightMouseUp || event.modifierFlags.contains(.control)
         } ?? false
 
+        if screenRemaining != nil {
+            if isRightClick { onCancelScreenOff?() }
+            return
+        }
         if isRightClick {
             refreshKeepAwake(now: Date())
             statusItem.menu = menu
@@ -266,6 +277,15 @@ final class StatusItemController: NSObject {
             // event means no gesture to count, so it reads as a plain click.
             onClick?(NSApp.currentEvent?.clickCount ?? 1)
         }
+    }
+
+    @objc private func startScreenOff() {
+        onScreenOff?()
+    }
+
+    func renderScreenOff(_ remaining: TimeInterval?) {
+        screenRemaining = remaining
+        refresh()
     }
 
     @objc private func toggleSleep() {
@@ -462,7 +482,12 @@ final class StatusItemController: NSObject {
         // an old pulse would flicker on its first frame.
         if case .settling = phase {} else { blink.reset() }
 
-        if case .idle = phase, let watchRemaining {
+        screenItem.isHidden = phase != .idle
+        if phase == .idle, let screenRemaining {
+            statusItem.button?.image = NSImage(systemSymbolName: "display", accessibilityDescription: "Screen Off")
+            setTitle(" \(Self.displayedSeconds(screenRemaining))")
+            statusItem.button?.toolTip = "Turning off the screen — right-click to cancel"
+        } else if case .idle = phase, let watchRemaining {
             applyWatch(watchRemaining)
         } else {
             apply(phase)

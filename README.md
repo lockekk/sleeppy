@@ -90,7 +90,12 @@ moving the cursor won't hold sleep off. Drags count as movement.
   full 2 seconds, and if you never stop moving, it never sleeps.
 - Click again to pause. The next click carries on from where it stopped, even
   an hour later. To call it off, right-click and choose **Cancel Sleep**.
-- Right-click for the menu: Sleep Now, Keep Awake, Preferences, About, Support
+- Choose **Screen Off Now** to turn off only the display. Right-click the
+  menu bar icon during the countdown to cancel. Mouse movement near the end
+  delays screen-off by up to 10 seconds beyond your configured countdown.
+  Keep Awake stays as you set it. If the Mac is awake, moving the mouse
+  wakes the display normally, even immediately after it goes dark.
+- Right-click for the menu: Sleep Now, Screen Off Now, Keep Awake, Preferences, About, Support
   Sleeppy and Quit. While it's open, **⌘S** sleeps, **⌘P** pauses or continues, **⌘C** cancels, **⌘K** toggles Keep Awake and
   **⌘T** keeps the Mac awake for the time you've set.
 - Set both delays in Preferences. **Double-click to sleep** is there too, if

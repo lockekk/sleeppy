@@ -5,6 +5,9 @@ import os
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private var statusItem: StatusItemController!
+    private var screenCountdown = ScreenOffCountdown()
+    private var screenTimer: Timer?
+    private let mouse = SystemMouseActivityMonitor()
     private var driver: SleepDriver!
     private var wakeWatcher: WakeWatcher!
     private var wakeOnLANWatcher: WakeOnLANWatcher!
@@ -65,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         driver.onPhaseChange = { [weak self, weak statusItem] phase in
+            if phase != .idle { self?.cancelScreenOff() }
             statusItem?.render(phase)
             // Back to idle is the end of the sequence however it ended, so a
             // one-off timing from the command line cannot leak into the next
@@ -97,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the switch on.
             self?.keepAwake.turnOff()
         }
+        statusItem.onScreenOff = { [weak self] in self?.startScreenOff() }
+        statusItem.onCancelScreenOff = { [weak self] in self?.cancelScreenOff() }
         statusItem.onClick = { [weak self] clickCount in
             guard let self else { return }
             self.perform(ClickPolicy.action(
@@ -302,8 +308,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The wake is what starts a watch; the sleep is what ends one, whichever
     /// route it arrived by — the Apple menu, `pmset`, or macOS itself deciding
     /// the machine has been idle long enough.
+    private func startScreenOff() {
+        guard driver.phase == .idle, screenTimer == nil else { return }
+        wakeWatcher.cancel()
+        screenCountdown.start(now: ProcessInfo.processInfo.systemUptime, config: preferences.config)
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.tickScreenOff()
+        }
+        screenTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        tickScreenOff()
+    }
+
+    @objc private func cancelScreenOff() {
+        guard let screenTimer else { return }
+        screenTimer.invalidate()
+        self.screenTimer = nil
+        screenCountdown.cancel()
+        statusItem.renderScreenOff(nil)
+    }
+
+    private func tickScreenOff() {
+        guard let remaining = screenCountdown.tick(
+            now: ProcessInfo.processInfo.systemUptime, mouseIdle: mouse.secondsSinceMouseMoved()
+        ) else { return }
+        if remaining > 0 {
+            statusItem.renderScreenOff(remaining)
+            return
+        }
+        // Stop observing movement before the request so a wake cannot re-arm it.
+        cancelScreenOff()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = ["displaysleepnow"]
+        process.terminationHandler = { task in
+            guard task.terminationStatus != 0 else { return }
+            DispatchQueue.main.async {
+                Self.screenOffFailed("pmset exited with status \(task.terminationStatus).")
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            Self.screenOffFailed(error.localizedDescription)
+        }
+    }
+
+    private static func screenOffFailed(_ detail: String) {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t turn off the screen"
+        alert.informativeText = detail
+        alert.runModal()
+    }
+
     private func observePowerNotifications() {
         let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(cancelScreenOff),
+                           name: NSWorkspace.screensDidSleepNotification, object: nil)
         center.addObserver(self, selector: #selector(systemDidWake),
                            name: NSWorkspace.didWakeNotification, object: nil)
         center.addObserver(self, selector: #selector(systemWillSleep),
@@ -328,6 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func systemWillSleep() {
+        cancelScreenOff()
         wakeWatcher.systemWillSleep()
         wakeOnLANWatcher.stop()
         keepAwake.systemWillSleep()
