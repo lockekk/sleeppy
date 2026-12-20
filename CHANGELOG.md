@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0] — 2026-12-21
+
+- **Screen Off Now** turns off the display after a countdown and leaves
+  Keep Awake unchanged. Right-click the menu bar icon to cancel. Moving the
+  mouse can delay screen-off by up to 10 seconds. Once the display goes dark,
+  moving the mouse wakes it normally if the Mac is awake.
+- Enable **Keep awake after Wake on LAN** to keep the Mac awake indefinitely
+  after a magic packet wakes it.
+
 ## [0.2.0] — 2026-12-02
 
 - **A click pauses a sleep instead of cancelling it**, and the next click
